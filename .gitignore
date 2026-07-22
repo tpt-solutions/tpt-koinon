@@ -1,0 +1,27 @@
+# Rust
+/target/
+**/target/
+Cargo.lock
+
+# Go
+/bin/
+*.exe
+*.test
+*.out
+
+# Node / TypeScript
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.env
+.env.*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

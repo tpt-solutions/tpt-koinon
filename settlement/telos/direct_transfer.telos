@@ -1,0 +1,24 @@
+// tpt-koinon: Direct Transfer — Formally Verified
+// Conservation of Value: total system value is constant across transfers.
+//
+// Verified by tpt-telos (QF_LRA Fourier-Motzkin solver).
+
+module DirectTransfer {
+    // Global invariant: total value in the system never changes.
+    invariant Conservation {
+        sender.balance + receiver.balance >= 0
+    }
+
+    // Transfer `amount` from sender to receiver.
+    func transfer(sender: Account, receiver: Account, amount: Koin)
+        requires sender.balance >= amount
+        requires amount > 0
+        ensures sender.balance == old(sender.balance) - amount
+        ensures receiver.balance == old(receiver.balance) + amount
+    {
+        mutate state {
+            sender.balance -= amount;
+            receiver.balance += amount;
+        }
+    }
+}

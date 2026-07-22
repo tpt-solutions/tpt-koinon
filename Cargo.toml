@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/koinon-core",
+    "crates/koinon-ledger",
+    "crates/koinon-mandate",
+    "crates/koinon-settlement",
+    "crates/koinon-negotiation",
+    "crates/koinon-persistence",
+    "crates/koinon-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tpt-solutions/tpt-koinon"
+
+[workspace.dependencies]
+koinon-core = { path = "crates/koinon-core" }
+koinon-ledger = { path = "crates/koinon-ledger" }
+koinon-mandate = { path = "crates/koinon-mandate" }
+koinon-settlement = { path = "crates/koinon-settlement" }
+koinon-negotiation = { path = "crates/koinon-negotiation" }
+koinon-persistence = { path = "crates/koinon-persistence" }
+tpt-keystone = "0.1.0"
+tpt-telos = "0.1.0"
+tpt-eve-core = "0.1.0"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+deadpool-postgres = "0.14"
+tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4"] }

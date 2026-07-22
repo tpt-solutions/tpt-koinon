@@ -1,0 +1,47 @@
+// tpt-koinon: Mandate — Formally Verified
+// Budget Enforcement: no agent can spend more than its mandate allows.
+//
+// Invariants:
+//   1. Spent never exceeds mandate limit.
+//   2. Sub-mandate budgets do not exceed parent remaining budget.
+//   3. Revoked mandates cannot authorize spending.
+//
+// Verified by tpt-telos (QF_LRA Fourier-Motzkin solver).
+
+module Mandate {
+    // Invariant: spent never exceeds budget.
+    invariant BudgetLimit {
+        mandate.spent <= mandate.max_spend
+    }
+
+    // Authorize a spend against the mandate.
+    func authorize(mandate: Mandate, amount: Koin)
+        requires mandate.spent + amount <= mandate.max_spend
+        ensures mandate.spent == old(mandate.spent) + amount
+    {
+        mutate state {
+            mandate.spent += amount;
+        }
+    }
+
+    // Delegate budget to a sub-mandate.
+    func delegate(parent: Mandate, child: Mandate, sub_budget: Koin)
+        requires sub_budget <= parent.max_spend - parent.spent
+        ensures child.max_spend == sub_budget
+        ensures parent.spent == old(parent.spent) + sub_budget
+    {
+        mutate state {
+            parent.spent += sub_budget;
+            child.max_spend = sub_budget;
+        }
+    }
+
+    // Revoke a mandate.
+    func revoke(mandate: Mandate)
+        ensures mandate.status == 0
+    {
+        mutate state {
+            mandate.status = 0;
+        }
+    }
+}

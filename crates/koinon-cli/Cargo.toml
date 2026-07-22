@@ -1,0 +1,25 @@
+[package]
+name = "koinon-cli"
+description = "CLI for tpt-koinon: fund accounts, issue mandates, transfer tokens, settlement, negotiation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "koinon"
+path = "src/main.rs"
+
+[dependencies]
+koinon-core.workspace = true
+koinon-ledger.workspace = true
+koinon-mandate.workspace = true
+koinon-settlement.workspace = true
+koinon-negotiation.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"

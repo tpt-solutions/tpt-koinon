@@ -1,0 +1,90 @@
+Software Design Document: tpt-koinon
+Version: 0.1.0 (Draft)
+Date: July 21, 2026
+Author: TPT Solutions
+Target Stack: Rust, Go, TypeScript, tpt-keystone, tpt-telos, tpt-eve, tpt-warden
+1. Executive Summary
+tpt-koinon (from the ancient Greek koinon, meaning a shared commonwealth, federation, or common treasury) is a parallel, high-velocity payments and economic protocol purpose-built for the autonomous machine economy.
+Unlike legacy financial rails designed for human batch-processing, or public blockchains burdened by probabilistic consensus and gas fees, tpt-koinon is a formally verified, sub-second settlement layer. It enables AI agents to transact, negotiate, and settle nano-denominated value autonomously under cryptographically enforced, human-delegated mandates.
+2. Purpose & Vision
+The Purpose: To provide the foundational economic infrastructure for the AI agent economy, allowing autonomous software to seamlessly exchange value at the atomic scale (fractions of a cent) without human intervention, while maintaining strict regulatory compliance and mathematical certainty of funds.
+The Vision: tpt-koinon will become the "TCP/IP of machine commerce." Just as HTTP standardized the exchange of information, tpt-koinon standardizes the exchange of value between autonomous agents, creating a shared, federated economic commonwealth where trust is guaranteed by mathematics (tpt-telos), not by intermediaries.
+3. Problems Solved
+The current AI economy is bottlenecked by financial infrastructure designed in the 1970s. tpt-koinon solves four critical failures:
+Problem 1: The "Cent Barrier" (Micro-Transaction Inability)
+The Issue: Traditional rails (ACH, Cards) have minimum transaction sizes (~$0.01 to $1.00) and fixed fees ($0.30 per swipe). AI agents need to pay $0.00003 for a single API call, a token of LLM inference, or a fraction of a data record.
+The Koinon Solution: Nano-denomination. The base unit of tpt-koinon is an arbitrary-precision rational number (e.g., 1/1,000,000th of a fiat unit). The protocol handles trillions of micro-transactions daily with near-zero marginal cost.
+Problem 2: The "KYC Bottleneck" (Identity & Compliance)
+The Issue: Financial regulations require Know Your Customer (KYC) and Anti-Money Laundering (AML) checks. AI agents are not humans; they cannot hold passports or pass biometric scans. Crypto solutions try to make agents "legal persons," which regulators reject.
+The Koinon Solution: Cryptographic Delegation (Agency Law). tpt-koinon does not KYC the agent; it KYCs the human principal. The human issues a scoped, budget-capped, cryptographically signed "mandate" to the agent. The agent operates as a legal envoy, fully compliant with centuries-old agency and power-of-attorney laws.
+Problem 3: The "Trust & Exploit Gap" (Smart Contract Risk)
+The Issue: Programmable money (Ethereum, Solana) relies on smart contracts, which are notoriously prone to logic bugs, re-entrancy attacks, and exploits. If an AI agent interacts with a buggy contract, its delegated funds are drained instantly and irreversibly.
+The Koinon Solution: Formally Verified Settlement. All payment logic (escrow, streaming, conditional transfers) is written in tpt-telos. The system mathematically proves the invariants (e.g., Total Debits == Total Credits, Agent Spend <= Mandate Limit) before the code is compiled and deployed. Exploits are mathematically impossible.
+Problem 4: The "Latency Tax" (Settlement Speed)
+The Issue: Card networks take seconds to authorize and days to settle. Blockchains take seconds to minutes to achieve finality. AI agents require sub-second finality to chain complex, multi-step workflows (e.g., Agent A pays Agent B, who instantly pays Agent C for compute, who instantly returns the result).
+The Koinon Solution: Raft-Replicated Finality. By utilizing a Directed Acyclic Graph (DAG) of transactions ordered by a Raft-replicated validator set, tpt-koinon achieves deterministic, sub-second finality without the overhead of Proof-of-Work or Proof-of-Stake consensus theater.
+4. Core Architecture & Tech Stack
+tpt-koinon is built entirely on the high-performance, formally verified TPT ecosystem.
+System Layer
+TPT Technology
+Role in tpt-koinon
+The Ledger & Storage
+tpt-keystone
+Keystone stores the immutable, append-only transaction log. Canopy stores flexible payment metadata/invoices. Plexus (Graph) maps the transaction DAG and complex agent-to-agent payment chains.
+Identity & Mandates
+tpt-warden
+Manages the hierarchical Delegation Chains. Enforces Role-Based Access Control (RBAC) and ensures an agent's transaction strictly complies with its human principal's pre-approved mandate.
+Transaction Logic
+tpt-telos
+The brain of the protocol. Defines and formally verifies all settlement rules, escrow conditions, and streaming payment logic. Guarantees the conservation of value.
+Agent Negotiation
+tpt-eve + tpt-prism
+tpt-eve allows agents to autonomously negotiate prices and terms. tpt-prism (Vector DB) allows agents to discover the best service providers via semantic similarity and reputation scoring.
+Fiat Bridging
+tpt-keystone-harbor
+Connects the internal tpt-koinon rail to external, regulated Banking-as-a-Service (BaaS) providers for fiat on-ramping (deposit) and off-ramping (withdrawal).
+Control Plane & API
+Go + TypeScript
+The developer-facing SDK, API gateway, and dashboard for human principals to view agent spending, issue mandates, and audit transaction history.
+5. Key Mechanisms
+5.1 The Mandate Chain (Identity)
+Instead of an "account," an agent holds a Mandate.
+Human (KYC'd) creates a Mandate: "Agent-X may spend up to $10/day, only on compute APIs, only in USD-equivalent."
+tpt-warden cryptographically signs this Mandate.
+When Agent-X initiates a payment, the validator nodes check the tpt-warden state. If the transaction violates the Mandate, it is rejected at the consensus level.
+5.2 Nano-Denominated Value (The Unit of Account)
+Value in tpt-koinon is not stored as floating-point numbers (which cause rounding errors). It is stored as arbitrary-precision integers representing the smallest possible fraction of a fiat unit (e.g., 1 "Koin" = 0.000001 USD). This allows for exact, lossless micro-transactions.
+5.3 Formally Verified Escrow (tpt-telos)
+When Agent A hires Agent B, the funds are locked in a tpt-telos escrow contract.
+// Conceptual tpt-telos contract for Agent Escrow
+requires: buyer.mandate.remaining_balance >= price
+requires: seller.proof_of_work.is_valid() == true
+ensures: buyer.balance == buyer.balance_initial - price
+ensures: seller.balance == seller.balance_initial + price - fee
+ensures: platform.balance == platform.balance_initial + fee
+ensures: sum(all_balances) == sum(initial_balances) // The Invariant
+fn settle_escrow(buyer: Agent, seller: Agent, proof: Proof) -> Result { ... }
+
+6. Regulatory & Compliance Strategy
+tpt-koinon is explicitly designed to avoid being classified as a traditional bank or an unregulated cryptocurrency:
+Not a Bank: tpt-koinon does not take deposits, does not lend, and does not hold fiat currency on its balance sheet. Internal "Koins" are legally classified as pre-paid, scoped, revocable digital tokens (similar to a corporate expense card balance or arcade credits).
+Regulated Fiat Boundaries: Fiat currency only enters and exits the system via licensed, regulated Banking-as-a-Service (BaaS) partners (e.g., Stripe Treasury, Unit, or regional banks). tpt-koinon never touches the fiat directly.
+Agency Law Compliance: By treating agents as "envoys" operating under human "mandates," the system relies on existing, globally recognized Agency Law and Power of Attorney frameworks, bypassing the need to invent new legal categories for AI.
+7. Implementation Phases
+Phase 1: The Core Ledger & Mandates (Months 1-3)
+Implement the tpt-keystone backed append-only transaction DAG.
+Build the tpt-warden integration for Mandate issuance and validation.
+Deliverable: A Rust-based CLI and Go API where a human can fund an account, issue a Mandate to a test agent, and the agent can transfer nano-denominated tokens to another agent.
+Phase 2: Formally Verified Smart Settlement (Months 4-6)
+Write the core payment types (Direct Transfer, Escrow, Streaming) in tpt-telos.
+Run the formal verification suite to prove the conservation of value invariants.
+Deliverable: The ability to execute complex, conditional, agent-to-agent payments with mathematical proof of correctness.
+Phase 3: Autonomous Negotiation & Discovery (Months 7-9)
+Integrate tpt-eve and tpt-prism to allow agents to broadcast requests for proposals (RFPs), negotiate prices, and select providers based on vector similarity and reputation.
+Deliverable: A fully autonomous M2M economy where agents discover, negotiate, and pay for services without human input.
+Phase 4: Fiat Bridge & Public Launch (Months 10-12)
+Integrate tpt-keystone-harbor to connect to a BaaS provider for fiat on/off ramps.
+Launch the TypeScript/React dashboard for human principals.
+Deliverable: Production-ready tpt-koinon network with real-world fiat integration.
+
+
