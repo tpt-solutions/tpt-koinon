@@ -1,9 +1,9 @@
-pub mod rfp;
-pub mod reputation;
-pub mod negotiate;
 pub mod knowledge;
+pub mod negotiate;
+pub mod reputation;
+pub mod rfp;
 
-pub use rfp::{Rfp, RfpStatus, Proposal, ProposalStatus};
-pub use reputation::ReputationStore;
-pub use negotiate::{NegotiationRound, NegotiationOutcome, Offer};
 pub use knowledge::AgentKnowledge;
+pub use negotiate::{NegotiationOutcome, NegotiationRound, Offer};
+pub use reputation::ReputationStore;
+pub use rfp::{Proposal, ProposalStatus, Rfp, RfpStatus};

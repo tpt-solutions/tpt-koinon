@@ -65,40 +65,46 @@ mod tests {
         let charlie = Uuid::new_v4();
 
         // System mints 1000 Koin
-        ledger.append(Transaction::new(
-            TransactionKind::Deposit,
-            Uuid::nil(),
-            alice,
-            koin("1000.00"),
-            None,
-            vec![],
-            1,
-        )).unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Deposit,
+                Uuid::nil(),
+                alice,
+                koin("1000.00"),
+                None,
+                vec![],
+                1,
+            ))
+            .unwrap();
 
         let pre_total = total_balances(&ledger);
         assert_eq!(pre_total, koin("1000.00"));
 
         // Alice -> Bob: 200
-        ledger.append(Transaction::new(
-            TransactionKind::Transfer,
-            alice,
-            bob,
-            koin("200.00"),
-            None,
-            vec![],
-            1,
-        )).unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Transfer,
+                alice,
+                bob,
+                koin("200.00"),
+                None,
+                vec![],
+                1,
+            ))
+            .unwrap();
 
         // Bob -> Charlie: 50
-        ledger.append(Transaction::new(
-            TransactionKind::Transfer,
-            bob,
-            charlie,
-            koin("50.00"),
-            None,
-            vec![],
-            1,
-        )).unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Transfer,
+                bob,
+                charlie,
+                koin("50.00"),
+                None,
+                vec![],
+                1,
+            ))
+            .unwrap();
 
         let post_total = total_balances(&ledger);
         assert_eq!(pre_total, post_total, "conservation violated!");
@@ -115,15 +121,17 @@ mod tests {
         let platform = Uuid::new_v4();
 
         // Mint 500 to buyer
-        ledger.append(Transaction::new(
-            TransactionKind::Deposit,
-            Uuid::nil(),
-            buyer,
-            koin("500.00"),
-            None,
-            vec![],
-            1,
-        )).unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Deposit,
+                Uuid::nil(),
+                buyer,
+                koin("500.00"),
+                None,
+                vec![],
+                1,
+            ))
+            .unwrap();
 
         let pre = total_balances(&ledger);
 
@@ -131,24 +139,28 @@ mod tests {
         // For this test, we simulate the full cycle:
         // 1. Buyer -> seller: 95 (price - fee)
         // 2. Buyer -> platform: 5 (fee)
-        ledger.append(Transaction::new(
-            TransactionKind::Transfer,
-            buyer,
-            seller,
-            koin("95.00"),
-            None,
-            vec![],
-            1,
-        )).unwrap();
-        ledger.append(Transaction::new(
-            TransactionKind::Transfer,
-            buyer,
-            platform,
-            koin("5.00"),
-            None,
-            vec![],
-            2,
-        )).unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Transfer,
+                buyer,
+                seller,
+                koin("95.00"),
+                None,
+                vec![],
+                1,
+            ))
+            .unwrap();
+        ledger
+            .append(Transaction::new(
+                TransactionKind::Transfer,
+                buyer,
+                platform,
+                koin("5.00"),
+                None,
+                vec![],
+                2,
+            ))
+            .unwrap();
 
         let post = total_balances(&ledger);
         assert_eq!(pre, post);

@@ -116,7 +116,9 @@ pub enum LedgerError {
         got: u64,
     },
 
-    #[error("insufficient balance for account {account}: available {available}, requested {requested}")]
+    #[error(
+        "insufficient balance for account {account}: available {available}, requested {requested}"
+    )]
     InsufficientBalance {
         account: Uuid,
         available: Koin,
@@ -130,7 +132,15 @@ mod tests {
     use koinon_core::transaction::TransactionKind;
 
     fn tx(from: Uuid, to: Uuid, amount: Koin, nonce: u64) -> Transaction {
-        Transaction::new(TransactionKind::Transfer, from, to, amount, None, vec![], nonce)
+        Transaction::new(
+            TransactionKind::Transfer,
+            from,
+            to,
+            amount,
+            None,
+            vec![],
+            nonce,
+        )
     }
 
     #[test]

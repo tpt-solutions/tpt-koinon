@@ -60,10 +60,10 @@ impl Mandate {
         if self.status != MandateStatus::Active {
             return false;
         }
-        if let Some(expires) = self.expires_at {
-            if Utc::now() > expires {
-                return false;
-            }
+        if let Some(expires) = self.expires_at
+            && Utc::now() > expires
+        {
+            return false;
         }
         true
     }

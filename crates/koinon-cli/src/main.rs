@@ -4,12 +4,16 @@ use koinon_core::koin::Koin;
 use koinon_core::transaction::{Transaction, TransactionKind};
 use koinon_ledger::{Account, Ledger};
 use koinon_mandate::{DelegationChain, MandateStore, RbacPolicy};
-use koinon_settlement::{DirectTransfer, Escrow, StreamingPayment};
 use koinon_negotiation::{AgentKnowledge, NegotiationRound, Offer, Proposal, ReputationStore, Rfp};
+use koinon_settlement::{DirectTransfer, Escrow, StreamingPayment};
 use uuid::Uuid;
 
 #[derive(Parser)]
-#[command(name = "koinon", version, about = "tpt-koinon — payments for the AI agent economy")]
+#[command(
+    name = "koinon",
+    version,
+    about = "tpt-koinon — payments for the AI agent economy"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -270,7 +274,11 @@ fn main() -> Result<()> {
         Commands::Fund { account, amount } => {
             let koin = Koin::from_decimal(&amount)?;
             state.fund_account(account, koin)?;
-            println!("Funded {} with {}", account, state.ledger.balance_of(account));
+            println!(
+                "Funded {} with {}",
+                account,
+                state.ledger.balance_of(account)
+            );
         }
         Commands::Balance { account } => {
             let balance = state.ledger.balance_of(account);
@@ -281,7 +289,10 @@ fn main() -> Result<()> {
             let nonce = state.nonce_for(from);
             let payment = DirectTransfer::new(from, to, koin);
             let tx_id = payment.execute(&mut state.ledger, nonce)?;
-            println!("Transferred {} from {} to {} (tx: {})", koin, from, to, tx_id);
+            println!(
+                "Transferred {} from {} to {} (tx: {})",
+                koin, from, to, tx_id
+            );
         }
         Commands::IssueMandate {
             principal,
@@ -292,7 +303,10 @@ fn main() -> Result<()> {
             state.chain = DelegationChain::new(principal);
             let mandate = state.chain.issue_direct(agent, koin, vec![], None);
             state.mandate_store.insert(mandate.clone());
-            println!("Issued mandate {} to agent {} (limit: {})", mandate.id, agent, koin);
+            println!(
+                "Issued mandate {} to agent {} (limit: {})",
+                mandate.id, agent, koin
+            );
         }
         Commands::Delegate {
             parent_mandate,
@@ -300,9 +314,14 @@ fn main() -> Result<()> {
             limit,
         } => {
             let koin = Koin::from_decimal(&limit)?;
-            let sub = state.chain.delegate(parent_mandate, agent, koin, vec![], None)?;
+            let sub = state
+                .chain
+                .delegate(parent_mandate, agent, koin, vec![], None)?;
             state.mandate_store.insert(sub.clone());
-            println!("Delegated sub-mandate {} to agent {} (limit: {})", sub.id, agent, koin);
+            println!(
+                "Delegated sub-mandate {} to agent {} (limit: {})",
+                sub.id, agent, koin
+            );
         }
         Commands::RevokeMandate { mandate } => {
             state.mandate_store.revoke(&mandate);
@@ -325,16 +344,26 @@ fn main() -> Result<()> {
             state.escrows.insert(escrow.id, escrow.clone());
             println!(
                 "Created escrow {} (buyer: {}, seller: {}, price: {}, fee: {}, seller proceeds: {})",
-                escrow.id, buyer, seller, price_koin, fee_koin, escrow.seller_proceeds()
+                escrow.id,
+                buyer,
+                seller,
+                price_koin,
+                fee_koin,
+                escrow.seller_proceeds()
             );
             println!("  Escrow ID: {}", escrow.id);
         }
         Commands::ReleaseEscrow { escrow_id } => {
-            let escrow = state.escrows.get_mut(&escrow_id)
+            let escrow = state
+                .escrows
+                .get_mut(&escrow_id)
                 .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
 
             if escrow.state != koinon_settlement::EscrowState::Pending {
-                anyhow::bail!("Escrow is not in Pending state (current: {:?})", escrow.state);
+                anyhow::bail!(
+                    "Escrow is not in Pending state (current: {:?})",
+                    escrow.state
+                );
             }
 
             let seller = escrow.seller_id;
@@ -352,11 +381,16 @@ fn main() -> Result<()> {
             );
         }
         Commands::RefundEscrow { escrow_id } => {
-            let escrow = state.escrows.get_mut(&escrow_id)
+            let escrow = state
+                .escrows
+                .get_mut(&escrow_id)
                 .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
 
             if escrow.state != koinon_settlement::EscrowState::Pending {
-                anyhow::bail!("Escrow is not in Pending state (current: {:?})", escrow.state);
+                anyhow::bail!(
+                    "Escrow is not in Pending state (current: {:?})",
+                    escrow.state
+                );
             }
 
             let buyer = escrow.buyer_id;
@@ -367,7 +401,10 @@ fn main() -> Result<()> {
 
             // Return price from platform to buyer
             state.transfer(platform, buyer, price)?;
-            println!("Refunded escrow {} → buyer {} received {}", escrow_id, buyer, price);
+            println!(
+                "Refunded escrow {} → buyer {} received {}",
+                escrow_id, buyer, price
+            );
         }
         Commands::Stream {
             payer,
@@ -387,7 +424,9 @@ fn main() -> Result<()> {
         }
         Commands::CheckpointStream { stream_id } => {
             let (payer, payee, amount) = {
-                let stream = state.streams.get_mut(&stream_id)
+                let stream = state
+                    .streams
+                    .get_mut(&stream_id)
                     .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
                 let now = chrono::Utc::now();
                 let amount = stream.checkpoint(now)?;
@@ -406,20 +445,26 @@ fn main() -> Result<()> {
             }
         }
         Commands::PauseStream { stream_id } => {
-            let stream = state.streams.get_mut(&stream_id)
+            let stream = state
+                .streams
+                .get_mut(&stream_id)
                 .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
             stream.pause()?;
             println!("Stream {} paused", stream_id);
         }
         Commands::ResumeStream { stream_id } => {
-            let stream = state.streams.get_mut(&stream_id)
+            let stream = state
+                .streams
+                .get_mut(&stream_id)
                 .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
             stream.resume(chrono::Utc::now())?;
             println!("Stream {} resumed", stream_id);
         }
         Commands::TerminateStream { stream_id } => {
             let (payer, payee, amount) = {
-                let stream = state.streams.get_mut(&stream_id)
+                let stream = state
+                    .streams
+                    .get_mut(&stream_id)
                     .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
                 let now = chrono::Utc::now();
                 let amount = stream.checkpoint(now)?;
@@ -621,33 +666,53 @@ fn run_demo(state: &mut AppState) -> Result<()> {
     state.fund_account(agent_compute, Koin::from_parts(10_000, 0))?;
     state.fund_account(agent_data, Koin::from_parts(2_500, 0))?;
     println!("\nAgent balances:");
-    println!("  agent_compute: {}", state.ledger.balance_of(agent_compute));
+    println!(
+        "  agent_compute: {}",
+        state.ledger.balance_of(agent_compute)
+    );
     println!("  agent_data:    {}", state.ledger.balance_of(agent_data));
 
     // ── Phase 2: Knowledge Base & Provider Discovery ────────────────
     println!("\n── Phase 2: Agent Discovery (tpt-eve Knowledge Base) ──\n");
 
     state.knowledge.assert_available(agent_compute);
-    state.knowledge.assert_capability(agent_compute, "llm_inference");
-    state.knowledge.assert_service_offer(agent_compute, "GPT-4 inference API");
+    state
+        .knowledge
+        .assert_capability(agent_compute, "llm_inference");
+    state
+        .knowledge
+        .assert_service_offer(agent_compute, "GPT-4 inference API");
     state.knowledge.assert_trust_score(agent_compute, 0.0);
 
     state.knowledge.assert_available(agent_data);
-    state.knowledge.assert_capability(agent_data, "data_processing");
-    state.knowledge.assert_service_offer(agent_data, "ETL pipeline");
+    state
+        .knowledge
+        .assert_capability(agent_data, "data_processing");
+    state
+        .knowledge
+        .assert_service_offer(agent_data, "ETL pipeline");
     state.knowledge.assert_trust_score(agent_data, 0.0);
 
-    println!("Registered agents in knowledge base ({} facts)", state.knowledge.fact_count());
+    println!(
+        "Registered agents in knowledge base ({} facts)",
+        state.knowledge.fact_count()
+    );
 
     // Run inference — derive best_provider, readiness, capability counts
     let inferred = state.knowledge.run_inference();
-    println!("Inferred {} new facts (best_provider, readiness, capability_count)", inferred);
+    println!(
+        "Inferred {} new facts (best_provider, readiness, capability_count)",
+        inferred
+    );
 
     let providers = state.knowledge.agents_with_capability("llm_inference");
     println!("Providers for 'llm_inference': {:?}", providers);
 
     if let Some((best_id, score)) = state.knowledge.best_provider_for("llm_inference") {
-        println!("Best provider for 'llm_inference': {} (trust: {:.2})", best_id, score);
+        println!(
+            "Best provider for 'llm_inference': {} (trust: {:.2})",
+            best_id, score
+        );
     }
 
     // ── Phase 3: Autonomous Negotiation ────────────────────────────
@@ -743,7 +808,10 @@ fn run_demo(state: &mut AppState) -> Result<()> {
     )?;
     println!(
         "Created escrow {} (price: {}, fee: {}, seller proceeds: {})",
-        escrow.id, escrow.price, escrow.platform_fee, escrow.seller_proceeds()
+        escrow.id,
+        escrow.price,
+        escrow.platform_fee,
+        escrow.seller_proceeds()
     );
 
     // Deduct from buyer into escrow
@@ -777,7 +845,9 @@ fn run_demo(state: &mut AppState) -> Result<()> {
 
     state.reputation.record_success(agent_compute, 5);
     let trust_compute = state.reputation.trust_score(&agent_compute);
-    state.knowledge.assert_trust_score(agent_compute, trust_compute);
+    state
+        .knowledge
+        .assert_trust_score(agent_compute, trust_compute);
     println!(
         "agent_compute: trust={:.1}, completed={}, disputes={}",
         trust_compute,
@@ -809,7 +879,10 @@ fn run_demo(state: &mut AppState) -> Result<()> {
 
     println!("\n── Final Balances ──\n");
     println!("  principal:    {}", state.ledger.balance_of(principal));
-    println!("  agent_compute: {}", state.ledger.balance_of(agent_compute));
+    println!(
+        "  agent_compute: {}",
+        state.ledger.balance_of(agent_compute)
+    );
     println!("  agent_data:   {}", state.ledger.balance_of(agent_data));
     println!("  platform:     {}", state.ledger.balance_of(platform));
 

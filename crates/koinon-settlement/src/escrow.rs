@@ -111,7 +111,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.50"),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(escrow.seller_proceeds(), koin("47.50"));
         assert_eq!(escrow.state, EscrowState::Pending);
     }
@@ -136,7 +137,8 @@ mod tests {
             Uuid::new_v4(),
             koin("100.00"),
             koin("5.00"),
-        ).unwrap();
+        )
+        .unwrap();
 
         escrow.release().unwrap();
         assert_eq!(escrow.state, EscrowState::Released);
@@ -149,7 +151,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.00"),
-        ).unwrap();
+        )
+        .unwrap();
         escrow2.refund().unwrap();
         assert_eq!(escrow2.state, EscrowState::Refunded);
     }
@@ -162,7 +165,8 @@ mod tests {
             Uuid::new_v4(),
             koin("100.00"),
             Koin::ZERO,
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(escrow.seller_proceeds(), koin("100.00"));
     }
 
@@ -174,7 +178,8 @@ mod tests {
             Uuid::new_v4(),
             koin("100.00"),
             koin("100.00"),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(escrow.seller_proceeds(), Koin::ZERO);
     }
 
@@ -186,7 +191,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.50"),
-        ).unwrap();
+        )
+        .unwrap();
         escrow.release().unwrap();
         let result = escrow.release();
         assert!(result.is_err());
@@ -200,7 +206,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.50"),
-        ).unwrap();
+        )
+        .unwrap();
         escrow.refund().unwrap();
         let result = escrow.refund();
         assert!(result.is_err());
@@ -214,7 +221,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.50"),
-        ).unwrap();
+        )
+        .unwrap();
         escrow.release().unwrap();
         let result = escrow.refund();
         assert!(result.is_err());
@@ -228,7 +236,8 @@ mod tests {
             Uuid::new_v4(),
             koin("50.00"),
             koin("2.50"),
-        ).unwrap();
+        )
+        .unwrap();
         escrow.refund().unwrap();
         let result = escrow.release();
         assert!(result.is_err());

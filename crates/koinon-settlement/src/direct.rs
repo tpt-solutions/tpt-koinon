@@ -29,7 +29,11 @@ impl DirectTransfer {
 
     /// Execute the transfer against the ledger.
     /// Returns the transaction ID on success.
-    pub fn execute(self, ledger: &mut Ledger, nonce: u64) -> Result<Uuid, crate::invariant::SettlementError> {
+    pub fn execute(
+        self,
+        ledger: &mut Ledger,
+        nonce: u64,
+    ) -> Result<Uuid, crate::invariant::SettlementError> {
         // Verify conservation invariant: sum of balances must not change.
         let pre_total = crate::invariant::total_balances(ledger);
 
@@ -42,9 +46,9 @@ impl DirectTransfer {
             vec![],
             nonce,
         );
-        let tx_id = ledger.append(tx).map_err(|e| {
-            crate::invariant::SettlementError::LedgerError(e.to_string())
-        })?;
+        let tx_id = ledger
+            .append(tx)
+            .map_err(|e| crate::invariant::SettlementError::LedgerError(e.to_string()))?;
 
         let post_total = crate::invariant::total_balances(ledger);
         if pre_total != post_total {

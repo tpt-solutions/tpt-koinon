@@ -136,7 +136,10 @@ impl StreamingPayment {
     }
 
     /// Terminate the stream early.
-    pub fn terminate(&mut self, now: DateTime<Utc>) -> Result<(), crate::invariant::SettlementError> {
+    pub fn terminate(
+        &mut self,
+        now: DateTime<Utc>,
+    ) -> Result<(), crate::invariant::SettlementError> {
         if self.state == StreamState::Terminated {
             return Err(crate::invariant::SettlementError::InvalidStream(
                 "stream is already terminated".into(),
@@ -161,9 +164,10 @@ mod tests {
         let mut stream = StreamingPayment::new(
             Uuid::new_v4(),
             Uuid::new_v4(),
-            koin("0.01"),   // 10000 nano-Koin per second
+            koin("0.01"), // 10000 nano-Koin per second
             koin("1.00"),
-        ).unwrap();
+        )
+        .unwrap();
 
         // Simulate 60 seconds elapsed
         let later = stream.started_at + chrono::Duration::seconds(60);
@@ -176,12 +180,9 @@ mod tests {
 
     #[test]
     fn stream_auto_terminates_at_max() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("5.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("5.00"))
+                .unwrap();
 
         // 10 seconds at 1.00/sec = 10.00, but max is 5.00
         let later = stream.started_at + chrono::Duration::seconds(10);
@@ -192,23 +193,15 @@ mod tests {
 
     #[test]
     fn zero_rate_fails() {
-        let result = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            Koin::ZERO,
-            koin("1.00"),
-        );
+        let result =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), Koin::ZERO, koin("1.00"));
         assert!(result.is_err());
     }
 
     #[test]
     fn zero_max_fails() {
-        let result = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("0.01"),
-            Koin::ZERO,
-        );
+        let result =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("0.01"), Koin::ZERO);
         assert!(result.is_err());
     }
 
@@ -225,24 +218,18 @@ mod tests {
 
     #[test]
     fn checkpoint_same_time_returns_zero() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("10.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("10.00"))
+                .unwrap();
         let amount = stream.checkpoint(stream.started_at).unwrap();
         assert_eq!(amount, Koin::ZERO);
     }
 
     #[test]
     fn pause_prevents_checkpoint() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("10.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("10.00"))
+                .unwrap();
         stream.pause().unwrap();
         let later = stream.started_at + chrono::Duration::seconds(60);
         let amount = stream.amount_since_checkpoint(later);
@@ -251,12 +238,9 @@ mod tests {
 
     #[test]
     fn resume_allows_checkpoint() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("100.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("100.00"))
+                .unwrap();
         stream.pause().unwrap();
         let resume_time = stream.started_at + chrono::Duration::seconds(10);
         stream.resume(resume_time).unwrap();
@@ -267,12 +251,9 @@ mod tests {
 
     #[test]
     fn terminate_sets_state() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("100.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("100.00"))
+                .unwrap();
         let now = stream.started_at + chrono::Duration::seconds(1);
         stream.terminate(now).unwrap();
         assert_eq!(stream.state, StreamState::Terminated);
@@ -281,12 +262,9 @@ mod tests {
 
     #[test]
     fn terminate_already_terminated_fails() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("100.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("100.00"))
+                .unwrap();
         let now = stream.started_at + chrono::Duration::seconds(1);
         stream.terminate(now).unwrap();
         let result = stream.terminate(now);
@@ -295,12 +273,9 @@ mod tests {
 
     #[test]
     fn pause_active_stream_fails() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("100.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("100.00"))
+                .unwrap();
         let result = stream.pause();
         assert!(result.is_ok());
         // Pausing again should fail
@@ -310,12 +285,9 @@ mod tests {
 
     #[test]
     fn resume_active_stream_fails() {
-        let mut stream = StreamingPayment::new(
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-            koin("1.00"),
-            koin("100.00"),
-        ).unwrap();
+        let mut stream =
+            StreamingPayment::new(Uuid::new_v4(), Uuid::new_v4(), koin("1.00"), koin("100.00"))
+                .unwrap();
         let result = stream.resume(stream.started_at);
         assert!(result.is_err());
     }

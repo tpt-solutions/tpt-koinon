@@ -82,7 +82,10 @@ fn autonomous_agent_lifecycle() {
 
     // ── Phase 3: Run Inference ────────────────────────────────────
     let inferred = knowledge.run_inference();
-    assert!(inferred > 0, "should derive readiness + best_provider + capability_count");
+    assert!(
+        inferred > 0,
+        "should derive readiness + best_provider + capability_count"
+    );
 
     // Both agents should be "ready" (have capabilities + initial trust = 0, so not ready yet)
     // After we set trust > 0 they'll be ready
@@ -114,8 +117,14 @@ fn autonomous_agent_lifecycle() {
         "Llama-3 70B inference, self-hosted".into(),
     );
 
-    assert_eq!(proposal_alpha.status, koinon_negotiation::ProposalStatus::Submitted);
-    assert_eq!(proposal_beta.status, koinon_negotiation::ProposalStatus::Submitted);
+    assert_eq!(
+        proposal_alpha.status,
+        koinon_negotiation::ProposalStatus::Submitted
+    );
+    assert_eq!(
+        proposal_beta.status,
+        koinon_negotiation::ProposalStatus::Submitted
+    );
 
     rfp.close();
     assert_eq!(rfp.status, koinon_negotiation::RfpStatus::Closed);
@@ -165,7 +174,10 @@ fn autonomous_agent_lifecycle() {
     .unwrap();
 
     let outcome = neg.try_conclude();
-    assert_eq!(outcome, Some(koinon_negotiation::NegotiationOutcome::Agreed));
+    assert_eq!(
+        outcome,
+        Some(koinon_negotiation::NegotiationOutcome::Agreed)
+    );
     assert_eq!(neg.agreed_price(), Some(Koin::from_parts(4_000, 0)));
 
     // ── Phase 6: Escrow Settlement ────────────────────────────────
@@ -195,7 +207,11 @@ fn autonomous_agent_lifecycle() {
     reputation.record_success(agent_alpha, 5);
     reputation.record_success(agent_alpha, 4);
     let trust_alpha = reputation.trust_score(&agent_alpha);
-    assert!(trust_alpha > 4.0, "alpha trust should be > 4.0, got {}", trust_alpha);
+    assert!(
+        trust_alpha > 4.0,
+        "alpha trust should be > 4.0, got {}",
+        trust_alpha
+    );
 
     reputation.record_success(agent_beta, 3);
     let trust_beta = reputation.trust_score(&agent_beta);

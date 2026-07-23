@@ -30,10 +30,7 @@ impl RbacPolicy {
 
     /// Assign a role to an agent.
     pub fn assign_role(&mut self, agent_id: Uuid, role: Role) {
-        self.agent_roles
-            .entry(agent_id)
-            .or_default()
-            .insert(role);
+        self.agent_roles.entry(agent_id).or_default().insert(role);
     }
 
     /// Remove a role from an agent.
@@ -97,7 +94,10 @@ mod tests {
     #[test]
     fn grant_and_check() {
         let mut policy = RbacPolicy::new();
-        policy.define_role("agent".into(), vec!["transfer".into(), "view_balance".into()]);
+        policy.define_role(
+            "agent".into(),
+            vec!["transfer".into(), "view_balance".into()],
+        );
         policy.define_role("auditor".into(), vec!["view_audit_log".into()]);
 
         let alice = Uuid::new_v4();
@@ -130,7 +130,10 @@ mod tests {
     fn multi_role_permissions_union() {
         let mut policy = RbacPolicy::new();
         policy.define_role("agent".into(), vec!["transfer".into()]);
-        policy.define_role("admin".into(), vec!["issue_mandate".into(), "revoke_mandate".into()]);
+        policy.define_role(
+            "admin".into(),
+            vec!["issue_mandate".into(), "revoke_mandate".into()],
+        );
 
         let alice = Uuid::new_v4();
         policy.assign_role(alice, "agent".into());

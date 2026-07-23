@@ -1,6 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::ops::{Add, AddAssign, Sub, SubAssign};
-use serde::{Deserialize, Serialize};
 
 /// Number of decimal places: 1 Koin = 10^-6 USD.
 pub const DECIMAL_PLACES: u32 = 6;
@@ -130,7 +130,10 @@ pub enum ParseKoinError {
 impl fmt::Display for ParseKoinError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidFormat => write!(f, "invalid Koin format (expected 'integer' or 'integer.fractional')"),
+            Self::InvalidFormat => write!(
+                f,
+                "invalid Koin format (expected 'integer' or 'integer.fractional')"
+            ),
             Self::InvalidInteger => write!(f, "invalid integer part"),
             Self::InvalidFraction => write!(f, "invalid fractional part"),
             Self::TooManyDecimals => write!(f, "too many decimal places (max 6)"),

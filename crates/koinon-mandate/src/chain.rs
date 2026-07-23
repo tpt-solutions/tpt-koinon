@@ -155,7 +155,9 @@ mod tests {
         let mut chain = DelegationChain::new(principal);
 
         let parent = chain.issue_direct(agent, koin("50.00"), vec![], None);
-        let sub_m = chain.delegate(parent.id, sub, koin("20.00"), vec![], None).unwrap();
+        let sub_m = chain
+            .delegate(parent.id, sub, koin("20.00"), vec![], None)
+            .unwrap();
 
         assert!(sub_m.is_valid());
         assert_eq!(sub_m.max_spend, koin("20.00"));
@@ -170,8 +172,13 @@ mod tests {
         let mut chain = DelegationChain::new(principal);
 
         let parent = chain.issue_direct(agent, koin("10.00"), vec![], None);
-        let err = chain.delegate(parent.id, sub, koin("50.00"), vec![], None).unwrap_err();
-        assert!(matches!(err, ChainError::InsufficientDelegationBudget { .. }));
+        let err = chain
+            .delegate(parent.id, sub, koin("50.00"), vec![], None)
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            ChainError::InsufficientDelegationBudget { .. }
+        ));
     }
 
     #[test]

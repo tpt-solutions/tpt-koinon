@@ -1,6 +1,6 @@
-use std::collections::HashMap;
-use koinon_core::mandate::{Mandate, MandateId, MandateStatus};
 use koinon_core::koin::Koin;
+use koinon_core::mandate::{Mandate, MandateId, MandateStatus};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// In-memory mandate store. Production would persist via tpt-keystone.
@@ -58,11 +58,7 @@ impl MandateStore {
     pub fn for_principal(&self, principal_id: Uuid) -> Vec<&Mandate> {
         self.by_principal
             .get(&principal_id)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(|id| self.mandates.get(id))
-                    .collect()
-            })
+            .map(|ids| ids.iter().filter_map(|id| self.mandates.get(id)).collect())
             .unwrap_or_default()
     }
 
@@ -123,14 +119,7 @@ mod tests {
     }
 
     fn dummy_mandate(agent: Uuid, budget: &str) -> Mandate {
-        Mandate::new(
-            Uuid::new_v4(),
-            agent,
-            koin(budget),
-            vec![],
-            None,
-            vec![],
-        )
+        Mandate::new(Uuid::new_v4(), agent, koin(budget), vec![], None, vec![])
     }
 
     #[test]
@@ -166,7 +155,10 @@ mod tests {
         store.insert(m);
 
         let err = store.authorize_spend(&id, koin("50.00")).unwrap_err();
-        assert!(matches!(err, crate::chain::ChainError::InsufficientDelegationBudget { .. }));
+        assert!(matches!(
+            err,
+            crate::chain::ChainError::InsufficientDelegationBudget { .. }
+        ));
     }
 
     #[test]

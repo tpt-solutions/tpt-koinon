@@ -74,8 +74,16 @@ impl NegotiationRound {
         }
 
         // Find buyer's last offer and seller's last offer
-        let buyer_offer = self.rounds.iter().rev().find(|o| o.from_agent == self.buyer_id);
-        let seller_offer = self.rounds.iter().rev().find(|o| o.from_agent == self.seller_id);
+        let buyer_offer = self
+            .rounds
+            .iter()
+            .rev()
+            .find(|o| o.from_agent == self.buyer_id);
+        let seller_offer = self
+            .rounds
+            .iter()
+            .rev()
+            .find(|o| o.from_agent == self.seller_id);
 
         if let (Some(buy), Some(sell)) = (buyer_offer, seller_offer) {
             // Agreed if within 5% of each other
@@ -103,12 +111,18 @@ impl NegotiationRound {
         if self.outcome != Some(NegotiationOutcome::Agreed) {
             return None;
         }
-        let buyer = self.rounds.iter().rev().find(|o| o.from_agent == self.buyer_id)?;
-        let seller = self.rounds.iter().rev().find(|o| o.from_agent == self.seller_id)?;
+        let buyer = self
+            .rounds
+            .iter()
+            .rev()
+            .find(|o| o.from_agent == self.buyer_id)?;
+        let seller = self
+            .rounds
+            .iter()
+            .rev()
+            .find(|o| o.from_agent == self.seller_id)?;
         // Average of final offers
-        Some(Koin::from_raw(
-            (buyer.price.raw() + seller.price.raw()) / 2,
-        ))
+        Some(Koin::from_raw((buyer.price.raw() + seller.price.raw()) / 2))
     }
 }
 
@@ -137,7 +151,8 @@ mod tests {
             price: koin("9.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
 
         // Seller counters 9.20 (within 5%)
         neg.offer(Offer {
@@ -145,7 +160,8 @@ mod tests {
             price: koin("9.20"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
 
         // Seller agrees with buyer's latest
         neg.offer(Offer {
@@ -153,14 +169,16 @@ mod tests {
             price: koin("9.10"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
 
         neg.offer(Offer {
             from_agent: buyer,
             price: koin("9.10"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
 
         let outcome = neg.try_conclude();
         assert_eq!(outcome, Some(NegotiationOutcome::Agreed));
@@ -203,7 +221,8 @@ mod tests {
             price: koin("100.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
         let outcome = neg.try_conclude();
         assert_eq!(outcome, None);
     }
@@ -224,13 +243,15 @@ mod tests {
             price: koin("100.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
         neg.offer(Offer {
             from_agent: seller,
             price: koin("150.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
         let outcome = neg.try_conclude();
         assert_eq!(outcome, None);
     }
@@ -250,13 +271,15 @@ mod tests {
             price: koin("100.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
         neg.offer(Offer {
             from_agent: seller,
             price: koin("104.00"),
             terms: None,
             timestamp: Utc::now(),
-        }).unwrap();
+        })
+        .unwrap();
         // Within 5%: diff=4, avg=102, 4*100/102 = 3.9% <= 5%
         neg.try_conclude();
         assert_eq!(neg.agreed_price(), Some(koin("102.00")));

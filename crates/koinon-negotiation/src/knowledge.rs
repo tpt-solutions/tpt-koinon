@@ -110,9 +110,7 @@ impl AgentKnowledge {
         let agents = self.agents_with_capability(capability);
         let mut scored: Vec<(Uuid, f64)> = agents
             .into_iter()
-            .filter_map(|id| {
-                self.get_trust_score(id).map(|score| (id, score))
-            })
+            .filter_map(|id| self.get_trust_score(id).map(|score| (id, score)))
             .collect();
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored
@@ -246,7 +244,10 @@ impl AgentKnowledge {
                     PatternTerm::Bound(Value::Symbol("has_capability".into())),
                     PatternTerm::Variable("cap".into()),
                 );
-                self.facts.iter().filter(|f| self.matches(f, &pattern)).count()
+                self.facts
+                    .iter()
+                    .filter(|f| self.matches(f, &pattern))
+                    .count()
             };
             if count > 0 {
                 let fact = Fact {
@@ -291,7 +292,10 @@ impl AgentKnowledge {
             PatternTerm::Bound(Value::Symbol("has_capability".into())),
             PatternTerm::Variable("cap".into()),
         );
-        self.facts.iter().filter(|f| self.matches(f, &pattern)).count()
+        self.facts
+            .iter()
+            .filter(|f| self.matches(f, &pattern))
+            .count()
     }
 
     /// Get all distinct capabilities known in the knowledge base.
@@ -504,7 +508,10 @@ mod tests {
             PatternTerm::Bound(Value::Symbol("ready".into())),
         );
         let idle_ready = kb.facts().iter().any(|f| kb.matches(f, &idle_pattern));
-        assert!(!idle_ready, "agent without capabilities should not be ready");
+        assert!(
+            !idle_ready,
+            "agent without capabilities should not be ready"
+        );
     }
 
     #[test]
@@ -519,7 +526,11 @@ mod tests {
         let count_after_first = kb.fact_count();
         let _second = kb.run_inference();
         // Second run retracts inferred facts and re-derives same ones (stable state)
-        assert_eq!(kb.fact_count(), count_after_first, "fact count should be stable");
+        assert_eq!(
+            kb.fact_count(),
+            count_after_first,
+            "fact count should be stable"
+        );
         assert!(first > 0, "first inference should derive new facts");
     }
 

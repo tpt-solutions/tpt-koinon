@@ -169,10 +169,7 @@ impl PersistentLedger {
     pub async fn get_balance(&self, id: Uuid) -> Result<Koin, PersistenceError> {
         let client = self.pool.get().await?;
         let row = client
-            .query_one(
-                "SELECT balance FROM koinon_accounts WHERE id = $1",
-                &[&id],
-            )
+            .query_one("SELECT balance FROM koinon_accounts WHERE id = $1", &[&id])
             .await?;
         let raw: i64 = row.get(0);
         Ok(Koin::from_raw(raw as i128))
@@ -350,10 +347,10 @@ impl PersistentLedger {
             let parent_ids = parent_tx_id.map(|id| vec![id]).unwrap_or_default();
             txns.push(Transaction::new(
                 kind,
-                row.get(2),  // from_account
-                row.get(3),  // to_account
+                row.get(2), // from_account
+                row.get(3), // to_account
                 Koin::from_raw(amount_raw as i128),
-                row.get(5),  // mandate_id
+                row.get(5), // mandate_id
                 parent_ids,
                 nonce_raw as u64,
             ));

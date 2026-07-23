@@ -13,6 +13,8 @@
   "keywords": ["tpt", "koinon", "payments", "agents", "micropayments"],
   "license": "MIT",
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "globals": "^15.0.0",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0",
     "vitest": "^3.0.0",

@@ -82,12 +82,7 @@ pub enum ProposalStatus {
 }
 
 impl Proposal {
-    pub fn new(
-        rfp_id: Uuid,
-        provider_id: Uuid,
-        price: Koin,
-        description: String,
-    ) -> Self {
+    pub fn new(rfp_id: Uuid, provider_id: Uuid, price: Koin, description: String) -> Self {
         Self {
             id: Uuid::new_v4(),
             rfp_id,
