@@ -16,7 +16,6 @@
 use deadpool_postgres::{Config, Pool, Runtime};
 use koinon_core::koin::Koin;
 use koinon_core::transaction::{Transaction, TransactionKind};
-use koinon_ledger::Ledger;
 use std::collections::HashMap;
 use thiserror::Error;
 use tokio_postgres::NoTls;
@@ -124,8 +123,6 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
 /// Persistent ledger backed by TPT Keystone (Postgres wire protocol).
 pub struct PersistentLedger {
     pool: Pool,
-    /// In-memory ledger for fast reads (synced on writes).
-    in_memory: Ledger,
 }
 
 impl PersistentLedger {
@@ -147,10 +144,7 @@ impl PersistentLedger {
             "Connected to Keystone"
         );
 
-        Ok(Self {
-            pool,
-            in_memory: Ledger::new(),
-        })
+        Ok(Self { pool })
     }
 
     /// Insert an account into the database.

@@ -273,13 +273,12 @@ impl AgentKnowledge {
             PatternTerm::Variable("agent".into()),
         );
         for fact in &self.facts {
-            if self.matches(fact, &pattern) {
-                if let Value::Symbol(id_str) = &fact.object {
-                    if let Ok(id) = id_str.parse::<Uuid>() {
-                        let score = self.get_trust_score(id).unwrap_or(0.0);
-                        return Some((id, score));
-                    }
-                }
+            if self.matches(fact, &pattern)
+                && let Value::Symbol(id_str) = &fact.object
+                && let Ok(id) = id_str.parse::<Uuid>()
+            {
+                let score = self.get_trust_score(id).unwrap_or(0.0);
+                return Some((id, score));
             }
         }
         None
@@ -325,10 +324,10 @@ impl AgentKnowledge {
     fn add_fact(&mut self, fact: Fact) {
         let idx = self.facts.len();
         // Extract agent_id from subject if it's a UUID symbol
-        if let Value::Symbol(id_str) = &fact.subject {
-            if let Ok(id) = id_str.parse::<Uuid>() {
-                self.agent_index.entry(id).or_default().push(idx);
-            }
+        if let Value::Symbol(id_str) = &fact.subject
+            && let Ok(id) = id_str.parse::<Uuid>()
+        {
+            self.agent_index.entry(id).or_default().push(idx);
         }
         self.facts.push(fact);
     }
@@ -336,10 +335,10 @@ impl AgentKnowledge {
     fn rebuild_index(&mut self) {
         self.agent_index.clear();
         for (idx, fact) in self.facts.iter().enumerate() {
-            if let Value::Symbol(id_str) = &fact.subject {
-                if let Ok(id) = id_str.parse::<Uuid>() {
-                    self.agent_index.entry(id).or_default().push(idx);
-                }
+            if let Value::Symbol(id_str) = &fact.subject
+                && let Ok(id) = id_str.parse::<Uuid>()
+            {
+                self.agent_index.entry(id).or_default().push(idx);
             }
         }
     }
@@ -347,12 +346,11 @@ impl AgentKnowledge {
     fn query_pattern(&self, pattern: &Pattern) -> Vec<Uuid> {
         let mut results = Vec::new();
         for fact in &self.facts {
-            if self.matches(fact, pattern) {
-                if let Value::Symbol(id_str) = &fact.subject {
-                    if let Ok(id) = id_str.parse::<Uuid>() {
-                        results.push(id);
-                    }
-                }
+            if self.matches(fact, pattern)
+                && let Value::Symbol(id_str) = &fact.subject
+                && let Ok(id) = id_str.parse::<Uuid>()
+            {
+                results.push(id);
             }
         }
         results.sort();
