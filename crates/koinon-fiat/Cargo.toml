@@ -1,0 +1,18 @@
+[package]
+name = "koinon-fiat"
+description = "Fiat bridge for tpt-koinon — on-ramp/off-ramp with BaaS integration abstractions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+koinon-core = { path = "../koinon-core" }
+koinon-ledger = { path = "../koinon-ledger" }
+koinon-settlement = { path = "../koinon-settlement" }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tokio.workspace = true
+async-trait.workspace = true

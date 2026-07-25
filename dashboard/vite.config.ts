@@ -18,6 +18,7 @@ export default defineConfig({
       "/reputation": "http://localhost:8080",
       "/facts": "http://localhost:8080",
       "/stats": "http://localhost:8080",
+      "/fiat": "http://localhost:8080",
     },
   },
 });

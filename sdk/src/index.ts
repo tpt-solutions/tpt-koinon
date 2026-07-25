@@ -97,6 +97,16 @@ export interface Stats {
   knowledge_facts: number;
 }
 
+export interface FiatTransaction {
+  id: string;
+  account_id: string;
+  type: "on-ramp" | "off-ramp";
+  amount: number;
+  status: string;
+  created_at: string;
+  reference: string;
+}
+
 export class KoinonClient {
   private baseUrl: string;
 
@@ -105,6 +115,12 @@ export class KoinonClient {
   }
 
   // ── Account Operations ─────────────────────────────────────────
+
+  async listAccounts(): Promise<Account[]> {
+    const res = await fetch(`${this.baseUrl}/accounts`);
+    if (!res.ok) throw new Error(`listAccounts failed: ${res.statusText}`);
+    return res.json() as Promise<Account[]>;
+  }
 
   async createAccount(): Promise<Account> {
     const res = await fetch(`${this.baseUrl}/accounts`, { method: "POST" });
@@ -129,6 +145,12 @@ export class KoinonClient {
   }
 
   // ── Mandate Operations ─────────────────────────────────────────
+
+  async listMandates(): Promise<Mandate[]> {
+    const res = await fetch(`${this.baseUrl}/mandates`);
+    if (!res.ok) throw new Error(`listMandates failed: ${res.statusText}`);
+    return res.json() as Promise<Mandate[]>;
+  }
 
   async issueMandate(principalId: string, agentId: string, maxSpend: number): Promise<Mandate> {
     const res = await fetch(`${this.baseUrl}/mandates`, {
@@ -160,6 +182,12 @@ export class KoinonClient {
 
   // ── Escrow Operations ──────────────────────────────────────────
 
+  async listEscrows(): Promise<Escrow[]> {
+    const res = await fetch(`${this.baseUrl}/escrows`);
+    if (!res.ok) throw new Error(`listEscrows failed: ${res.statusText}`);
+    return res.json() as Promise<Escrow[]>;
+  }
+
   async createEscrow(buyerId: string, sellerId: string, price: number, fee: number): Promise<Escrow> {
     const res = await fetch(`${this.baseUrl}/escrows`, {
       method: "POST",
@@ -188,6 +216,12 @@ export class KoinonClient {
 
   // ── Streaming Payment Operations ───────────────────────────────
 
+  async listStreams(): Promise<StreamingPayment[]> {
+    const res = await fetch(`${this.baseUrl}/streams`);
+    if (!res.ok) throw new Error(`listStreams failed: ${res.statusText}`);
+    return res.json() as Promise<StreamingPayment[]>;
+  }
+
   async createStream(payerId: string, payeeId: string, ratePerSecond: number, maxTotal: number): Promise<StreamingPayment> {
     const res = await fetch(`${this.baseUrl}/streams`, {
       method: "POST",
@@ -207,6 +241,18 @@ export class KoinonClient {
   }
 
   // ── RFP & Proposal Operations ──────────────────────────────────
+
+  async listRFPs(): Promise<RFP[]> {
+    const res = await fetch(`${this.baseUrl}/rfps`);
+    if (!res.ok) throw new Error(`listRFPs failed: ${res.statusText}`);
+    return res.json() as Promise<RFP[]>;
+  }
+
+  async listProposals(): Promise<Proposal[]> {
+    const res = await fetch(`${this.baseUrl}/proposals`);
+    if (!res.ok) throw new Error(`listProposals failed: ${res.statusText}`);
+    return res.json() as Promise<Proposal[]>;
+  }
 
   async createRFP(requesterId: string, description: string, category: string, maxBudget: number): Promise<RFP> {
     const res = await fetch(`${this.baseUrl}/rfps`, {
@@ -235,6 +281,12 @@ export class KoinonClient {
   }
 
   // ── Negotiation Operations ─────────────────────────────────────
+
+  async listNegotiations(): Promise<Negotiation[]> {
+    const res = await fetch(`${this.baseUrl}/negotiations`);
+    if (!res.ok) throw new Error(`listNegotiations failed: ${res.statusText}`);
+    return res.json() as Promise<Negotiation[]>;
+  }
 
   async createNegotiation(buyerId: string, sellerId: string, service: string): Promise<Negotiation> {
     const res = await fetch(`${this.baseUrl}/negotiations`, {
@@ -283,6 +335,36 @@ export class KoinonClient {
     const res = await fetch(`${this.baseUrl}/facts?${params.toString()}`);
     if (!res.ok) throw new Error(`queryFacts failed: ${res.statusText}`);
     return res.json() as Promise<AgentFact[]>;
+  }
+
+  // ── Fiat Bridge Operations ─────────────────────────────────────
+
+  async fiatOnRamp(accountId: string, amount: number, reference: string): Promise<FiatTransaction> {
+    const res = await fetch(`${this.baseUrl}/fiat/on-ramp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_id: accountId, amount, reference }),
+    });
+    if (!res.ok) throw new Error(`fiatOnRamp failed: ${res.statusText}`);
+    return res.json() as Promise<FiatTransaction>;
+  }
+
+  async fiatOffRamp(accountId: string, amount: number, reference: string): Promise<FiatTransaction> {
+    const res = await fetch(`${this.baseUrl}/fiat/off-ramp`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account_id: accountId, amount, reference }),
+    });
+    if (!res.ok) throw new Error(`fiatOffRamp failed: ${res.statusText}`);
+    return res.json() as Promise<FiatTransaction>;
+  }
+
+  async listFiatTransactions(accountId?: string): Promise<FiatTransaction[]> {
+    const params = new URLSearchParams();
+    if (accountId) params.set("account_id", accountId);
+    const res = await fetch(`${this.baseUrl}/fiat/transactions?${params.toString()}`);
+    if (!res.ok) throw new Error(`listFiatTransactions failed: ${res.statusText}`);
+    return res.json() as Promise<FiatTransaction[]>;
   }
 
   // ── System Operations ──────────────────────────────────────────

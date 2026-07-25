@@ -9,6 +9,7 @@ license.workspace = true
 koinon-core = { path = "../koinon-core" }
 koinon-settlement = { path = "../koinon-settlement" }
 tpt-eve-core.workspace = true
+tpt-keystone.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

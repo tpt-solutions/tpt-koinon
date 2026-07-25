@@ -7,6 +7,7 @@ members = [
     "crates/koinon-settlement",
     "crates/koinon-negotiation",
     "crates/koinon-persistence",
+    "crates/koinon-fiat",
     "crates/koinon-cli",
 ]
 
@@ -23,6 +24,7 @@ koinon-mandate = { path = "crates/koinon-mandate" }
 koinon-settlement = { path = "crates/koinon-settlement" }
 koinon-negotiation = { path = "crates/koinon-negotiation" }
 koinon-persistence = { path = "crates/koinon-persistence" }
+koinon-fiat = { path = "crates/koinon-fiat" }
 tpt-keystone = "0.1.0"
 tpt-telos = "0.1.0"
 tpt-eve-core = "0.1.0"
@@ -36,3 +38,4 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 deadpool-postgres = "0.14"
 tokio-postgres = { version = "0.7", features = ["with-uuid-1", "with-chrono-0_4"] }
+async-trait = "0.1"

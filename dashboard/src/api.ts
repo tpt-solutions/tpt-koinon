@@ -41,6 +41,8 @@ export interface StreamingPayment {
   max_total: number;
   total_streamed: number;
   state: "Active" | "Paused" | "Terminated";
+  started_at: string;
+  last_checkpoint: string;
 }
 
 export interface RFP {
@@ -96,6 +98,16 @@ export interface Stats {
   knowledge_facts: number;
 }
 
+export interface FiatTransaction {
+  id: string;
+  account_id: string;
+  type: "on-ramp" | "off-ramp";
+  amount: number;
+  status: string;
+  created_at: string;
+  reference: string;
+}
+
 class ApiClient {
   private base = "";
 
@@ -117,12 +129,14 @@ class ApiClient {
   }
 
   // Accounts
+  listAccounts = () => this.get<Account[]>("/accounts");
   createAccount = () => this.post<Account>("/accounts");
   fundAccount = (id: string, amount: number) =>
     this.post<Account>("/accounts/fund", { account_id: id, amount });
   getBalance = (id: string) => this.get<Account>("/accounts/balance", { account_id: id });
 
   // Mandates
+  listMandates = () => this.get<Mandate[]>("/mandates");
   issueMandate = (principalId: string, agentId: string, maxSpend: number) =>
     this.post<Mandate>("/mandates", { principal_id: principalId, agent_id: agentId, max_spend: maxSpend });
 
@@ -132,17 +146,21 @@ class ApiClient {
   listTransactions = () => this.get<Transaction[]>("/transactions");
 
   // Escrows
+  listEscrows = () => this.get<Escrow[]>("/escrows");
   createEscrow = (buyerId: string, sellerId: string, price: number, fee: number) =>
     this.post<Escrow>("/escrows", { buyer_id: buyerId, seller_id: sellerId, price, platform_fee: fee });
   releaseEscrow = (id: string) => this.post<Escrow>(`/escrows/release?escrow_id=${id}`);
   refundEscrow = (id: string) => this.post<Escrow>(`/escrows/refund?escrow_id=${id}`);
 
   // Streams
+  listStreams = () => this.get<StreamingPayment[]>("/streams");
   createStream = (payerId: string, payeeId: string, rate: number, max: number) =>
     this.post<StreamingPayment>("/streams", { payer_id: payerId, payee_id: payeeId, rate_per_second: rate, max_total: max });
   checkpointStream = (id: string) => this.post<StreamingPayment>(`/streams/checkpoint?stream_id=${id}`);
 
   // RFPs & Proposals
+  listRFPs = () => this.get<RFP[]>("/rfps");
+  listProposals = () => this.get<Proposal[]>("/proposals");
   createRFP = (requesterId: string, description: string, category: string, maxBudget: number) =>
     this.post<RFP>("/rfps", { requester_id: requesterId, description, category, max_budget: maxBudget });
   submitProposal = (rfpId: string, providerId: string, price: number, description: string) =>
@@ -150,6 +168,7 @@ class ApiClient {
   closeRFP = (id: string) => this.post<RFP>(`/rfps/close?rfp_id=${id}`);
 
   // Negotiations
+  listNegotiations = () => this.get<Negotiation[]>("/negotiations");
   createNegotiation = (buyerId: string, sellerId: string, service: string) =>
     this.post<Negotiation>("/negotiations", { buyer_id: buyerId, seller_id: sellerId, service });
 
@@ -167,6 +186,17 @@ class ApiClient {
     if (subject) params.subject = subject;
     if (predicate) params.predicate = predicate;
     return this.get<AgentFact[]>("/facts", params);
+  };
+
+  // Fiat Bridge
+  fiatOnRamp = (accountId: string, amount: number, reference: string) =>
+    this.post<FiatTransaction>("/fiat/on-ramp", { account_id: accountId, amount, reference });
+  fiatOffRamp = (accountId: string, amount: number, reference: string) =>
+    this.post<FiatTransaction>("/fiat/off-ramp", { account_id: accountId, amount, reference });
+  listFiatTransactions = (accountId?: string) => {
+    const params: Record<string, string> = {};
+    if (accountId) params.account_id = accountId;
+    return this.get<FiatTransaction[]>("/fiat/transactions", params);
   };
 
   // Stats

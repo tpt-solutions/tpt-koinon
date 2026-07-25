@@ -1,33 +1,35 @@
+import { useEffect, useState } from "react";
+import { api, type Mandate } from "../api.ts";
 import { PageTitle, Table, Koin, Id, Badge } from "../components/Table.tsx";
 
-interface MandateRow {
-  id: string;
-  principal_id: string;
-  agent_id: string;
-  max_spend: number;
-  spent: number;
-  status: string;
-}
-
 export default function MandatesPage() {
+  const [mandates, setMandates] = useState<Mandate[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    api
+      .listMandates()
+      .then(setMandates)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  if (loading) return <p style={{ color: "#64748b" }}>Loading...</p>;
+
   return (
     <>
       <PageTitle>Mandates</PageTitle>
-      <p style={{ color: "#64748b", fontSize: 13, marginBottom: 16 }}>
-        Mandate management requires the Go API. Use the CLI to issue mandates:
-        <code style={{ marginLeft: 8, color: "#38bdf8" }}>koinon mandate --principal &lt;id&gt; --agent &lt;id&gt; --budget &lt;amount&gt;</code>
-      </p>
       <Table
         columns={[
-          { key: "id", header: "ID", render: (m: MandateRow) => <Id value={m.id} /> },
-          { key: "principal", header: "Principal", render: (m: MandateRow) => <Id value={m.principal_id} /> },
-          { key: "agent", header: "Agent", render: (m: MandateRow) => <Id value={m.agent_id} /> },
-          { key: "budget", header: "Budget", render: (m: MandateRow) => <Koin amount={m.max_spend} /> },
-          { key: "spent", header: "Spent", render: (m: MandateRow) => <Koin amount={m.spent} /> },
-          { key: "status", header: "Status", render: (m: MandateRow) => <Badge value={m.status} /> },
+          { key: "id", header: "ID", render: (m) => <Id value={m.id} /> },
+          { key: "principal", header: "Principal", render: (m) => <Id value={m.principal_id} /> },
+          { key: "agent", header: "Agent", render: (m) => <Id value={m.agent_id} /> },
+          { key: "budget", header: "Budget", render: (m) => <Koin amount={m.max_spend} /> },
+          { key: "spent", header: "Spent", render: (m) => <Koin amount={m.spent} /> },
+          { key: "status", header: "Status", render: (m) => <Badge value={m.status} /> },
         ]}
-        data={[]}
-        empty="Issue mandates via the CLI"
+        data={mandates}
+        empty="No mandates yet"
       />
     </>
   );

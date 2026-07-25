@@ -44,13 +44,15 @@ type Escrow struct {
 }
 
 type StreamingPayment struct {
-	ID            string  `json:"id"`
-	Payer         string  `json:"payer_id"`
-	Payee         string  `json:"payee_id"`
-	RatePerSecond float64 `json:"rate_per_second"`
-	MaxTotal      float64 `json:"max_total"`
-	TotalStreamed float64 `json:"total_streamed"`
-	State         string  `json:"state"`
+	ID            string    `json:"id"`
+	Payer         string    `json:"payer_id"`
+	Payee         string    `json:"payee_id"`
+	RatePerSecond float64   `json:"rate_per_second"`
+	MaxTotal      float64   `json:"max_total"`
+	TotalStreamed float64   `json:"total_streamed"`
+	State         string    `json:"state"`
+	StartedAt     time.Time `json:"started_at"`
+	LastCheckpoint time.Time `json:"last_checkpoint"`
 }
 
 type RFP struct {
@@ -321,6 +323,7 @@ func handleCreateStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rate must be positive", http.StatusBadRequest)
 		return
 	}
+	now := time.Now()
 	stream := &StreamingPayment{
 		ID:            uuid.New().String(),
 		Payer:         req.Payer,
@@ -329,6 +332,8 @@ func handleCreateStream(w http.ResponseWriter, r *http.Request) {
 		MaxTotal:      req.MaxTotal,
 		TotalStreamed: 0,
 		State:         "Active",
+		StartedAt:     now,
+		LastCheckpoint: now,
 	}
 	streams[stream.ID] = stream
 	jsonResponse(w, http.StatusCreated, stream)
@@ -345,16 +350,18 @@ func handleCheckpointStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream is not active", http.StatusBadRequest)
 		return
 	}
-	elapsed := time.Since(time.Now()).Seconds()
-	if elapsed < 0 {
+	now := time.Now()
+	elapsed := now.Sub(stream.LastCheckpoint).Seconds()
+	if elapsed <= 0 {
 		elapsed = 1
 	}
-	amount := stream.RatePerSecond * math.Min(elapsed, 1)
+	amount := stream.RatePerSecond * math.Min(elapsed, 60)
 	remaining := stream.MaxTotal - stream.TotalStreamed
 	if amount > remaining {
 		amount = remaining
 	}
 	stream.TotalStreamed += amount
+	stream.LastCheckpoint = now
 	if stream.TotalStreamed >= stream.MaxTotal {
 		stream.State = "Terminated"
 	}
@@ -547,6 +554,233 @@ func handleQueryFacts(w http.ResponseWriter, r *http.Request) {
 	jsonResponse(w, http.StatusOK, results)
 }
 
+func handleListMandates(w http.ResponseWriter, r *http.Request) {
+	result := make([]*Mandate, 0, len(mandates))
+	for _, m := range mandates {
+		result = append(result, m)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+func handleListEscrows(w http.ResponseWriter, r *http.Request) {
+	result := make([]*Escrow, 0, len(escrows))
+	for _, e := range escrows {
+		result = append(result, e)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+func handleListStreams(w http.ResponseWriter, r *http.Request) {
+	result := make([]*StreamingPayment, 0, len(streams))
+	for _, s := range streams {
+		result = append(result, s)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+func handleListRFPs(w http.ResponseWriter, r *http.Request) {
+	result := make([]*RFP, 0, len(rfps))
+	for _, r := range rfps {
+		result = append(result, r)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+func handleListProposals(w http.ResponseWriter, r *http.Request) {
+	result := make([]*Proposal, 0, len(proposals))
+	for _, p := range proposals {
+		result = append(result, p)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+func handleListNegotiations(w http.ResponseWriter, r *http.Request) {
+	result := make([]*Negotiation, 0, len(negotiations))
+	for _, n := range negotiations {
+		result = append(result, n)
+	}
+	jsonResponse(w, http.StatusOK, result)
+}
+
+// ── Dispatch Handlers (GET list / POST create) ──────────────────
+
+func handleAccounts(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		result := make([]*Account, 0, len(accounts))
+		for _, a := range accounts {
+			result = append(result, a)
+		}
+		jsonResponse(w, http.StatusOK, result)
+		return
+	}
+	handleCreateAccount(w, r)
+}
+
+func handleMandates(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListMandates(w, r)
+		return
+	}
+	handleIssueMandate(w, r)
+}
+
+func handleEscrows(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListEscrows(w, r)
+		return
+	}
+	handleCreateEscrow(w, r)
+}
+
+func handleStreams(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListStreams(w, r)
+		return
+	}
+	handleCreateStream(w, r)
+}
+
+func handleRFPs(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListRFPs(w, r)
+		return
+	}
+	handleCreateRFP(w, r)
+}
+
+func handleProposals(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListProposals(w, r)
+		return
+	}
+	handleSubmitProposal(w, r)
+}
+
+func handleNegotiations(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		handleListNegotiations(w, r)
+		return
+	}
+	handleCreateNegotiation(w, r)
+}
+
+// ── Fiat Bridge Endpoints ────────────────────────────────────────
+
+type FiatTransaction struct {
+	ID        string    `json:"id"`
+	AccountID string    `json:"account_id"`
+	Type      string    `json:"type"`
+	Amount    float64   `json:"amount"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	Reference string    `json:"reference"`
+}
+
+var fiatTransactions = make([]FiatTransaction, 0)
+
+func handleFiatOnRamp(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountID string  `json:"account_id"`
+		Amount    float64 `json:"amount"`
+		Reference string  `json:"reference"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Amount <= 0 {
+		http.Error(w, "amount must be positive", http.StatusBadRequest)
+		return
+	}
+	acct, ok := accounts[req.AccountID]
+	if !ok {
+		http.Error(w, "account not found", http.StatusNotFound)
+		return
+	}
+	acct.Balance += req.Amount
+	ft := FiatTransaction{
+		ID:        uuid.New().String(),
+		AccountID: req.AccountID,
+		Type:      "on-ramp",
+		Amount:    req.Amount,
+		Status:    "completed",
+		CreatedAt: time.Now(),
+		Reference: req.Reference,
+	}
+	fiatTransactions = append(fiatTransactions, ft)
+	tx := Transaction{
+		ID:     uuid.New().String(),
+		Kind:   "FiatDeposit",
+		From:   "00000000-0000-0000-0000-000000000000",
+		To:     req.AccountID,
+		Amount: req.Amount,
+		Nonce:  uint64(len(transactions) + 1),
+	}
+	transactions = append(transactions, tx)
+	jsonResponse(w, http.StatusOK, ft)
+}
+
+func handleFiatOffRamp(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AccountID string  `json:"account_id"`
+		Amount    float64 `json:"amount"`
+		Reference string  `json:"reference"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.Amount <= 0 {
+		http.Error(w, "amount must be positive", http.StatusBadRequest)
+		return
+	}
+	acct, ok := accounts[req.AccountID]
+	if !ok {
+		http.Error(w, "account not found", http.StatusNotFound)
+		return
+	}
+	if acct.Balance < req.Amount {
+		http.Error(w, "insufficient balance", http.StatusBadRequest)
+		return
+	}
+	acct.Balance -= req.Amount
+	ft := FiatTransaction{
+		ID:        uuid.New().String(),
+		AccountID: req.AccountID,
+		Type:      "off-ramp",
+		Amount:    req.Amount,
+		Status:    "completed",
+		CreatedAt: time.Now(),
+		Reference: req.Reference,
+	}
+	fiatTransactions = append(fiatTransactions, ft)
+	tx := Transaction{
+		ID:     uuid.New().String(),
+		Kind:   "FiatWithdrawal",
+		From:   req.AccountID,
+		To:     "00000000-0000-0000-0000-000000000000",
+		Amount: req.Amount,
+		Nonce:  uint64(len(transactions) + 1),
+	}
+	transactions = append(transactions, tx)
+	jsonResponse(w, http.StatusOK, ft)
+}
+
+func handleListFiatTransactions(w http.ResponseWriter, r *http.Request) {
+	accountID := r.URL.Query().Get("account_id")
+	var results []FiatTransaction
+	for _, ft := range fiatTransactions {
+		if accountID != "" && ft.AccountID != accountID {
+			continue
+		}
+		results = append(results, ft)
+	}
+	if results == nil {
+		results = []FiatTransaction{}
+	}
+	jsonResponse(w, http.StatusOK, results)
+}
+
 // ── Stats Endpoint ───────────────────────────────────────────────
 
 func handleStats(w http.ResponseWriter, r *http.Request) {
@@ -565,25 +799,25 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	// Account & mandate endpoints
-	http.HandleFunc("/accounts", corsMiddleware(handleCreateAccount))
+	http.HandleFunc("/accounts", corsMiddleware(handleAccounts))
 	http.HandleFunc("/accounts/fund", corsMiddleware(handleFundAccount))
 	http.HandleFunc("/accounts/balance", corsMiddleware(handleGetBalance))
-	http.HandleFunc("/mandates", corsMiddleware(handleIssueMandate))
+	http.HandleFunc("/mandates", corsMiddleware(handleMandates))
 	http.HandleFunc("/transfers", corsMiddleware(handleTransfer))
 	http.HandleFunc("/transactions", corsMiddleware(handleListTransactions))
 
 	// Settlement endpoints
-	http.HandleFunc("/escrows", corsMiddleware(handleCreateEscrow))
+	http.HandleFunc("/escrows", corsMiddleware(handleEscrows))
 	http.HandleFunc("/escrows/release", corsMiddleware(handleReleaseEscrow))
 	http.HandleFunc("/escrows/refund", corsMiddleware(handleRefundEscrow))
-	http.HandleFunc("/streams", corsMiddleware(handleCreateStream))
+	http.HandleFunc("/streams", corsMiddleware(handleStreams))
 	http.HandleFunc("/streams/checkpoint", corsMiddleware(handleCheckpointStream))
 
 	// Negotiation endpoints
-	http.HandleFunc("/rfps", corsMiddleware(handleCreateRFP))
-	http.HandleFunc("/proposals", corsMiddleware(handleSubmitProposal))
+	http.HandleFunc("/rfps", corsMiddleware(handleRFPs))
+	http.HandleFunc("/proposals", corsMiddleware(handleProposals))
 	http.HandleFunc("/rfps/close", corsMiddleware(handleCloseRFP))
-	http.HandleFunc("/negotiations", corsMiddleware(handleCreateNegotiation))
+	http.HandleFunc("/negotiations", corsMiddleware(handleNegotiations))
 
 	// Reputation
 	http.HandleFunc("/reputation", corsMiddleware(handleGetReputation))
@@ -592,6 +826,11 @@ func main() {
 	// Knowledge base (tpt-eve)
 	http.HandleFunc("/facts", corsMiddleware(handleQueryFacts))
 	http.HandleFunc("/facts/assert", corsMiddleware(handleAssertFact))
+
+	// Fiat bridge
+	http.HandleFunc("/fiat/on-ramp", corsMiddleware(handleFiatOnRamp))
+	http.HandleFunc("/fiat/off-ramp", corsMiddleware(handleFiatOffRamp))
+	http.HandleFunc("/fiat/transactions", corsMiddleware(handleListFiatTransactions))
 
 	// System
 	http.HandleFunc("/stats", corsMiddleware(handleStats))
