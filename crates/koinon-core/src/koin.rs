@@ -19,8 +19,30 @@ impl Koin {
     /// Create from a whole-unit amount and fractional Koins.
     /// e.g. `Koin::from_parts(5, 300_000)` => 5.300000 USD
     pub fn from_parts(units: i64, fractional: u64) -> Self {
-        debug_assert!(fractional < KOIN_PER_UNIT);
+        assert!(
+            fractional < KOIN_PER_UNIT,
+            "fractional part {} exceeds maximum {}",
+            fractional,
+            KOIN_PER_UNIT
+        );
         Self(units as i128 * KOIN_PER_UNIT as i128 + fractional as i128)
+    }
+
+    /// Fallible version of `from_parts` that returns an error instead of panicking.
+    pub fn try_from_parts(units: i64, fractional: u64) -> Result<Self, ParseKoinError> {
+        if fractional >= KOIN_PER_UNIT {
+            return Err(ParseKoinError::TooManyDecimals);
+        }
+        Ok(Self(units as i128 * KOIN_PER_UNIT as i128 + fractional as i128))
+    }
+
+    /// Validate that the value is non-negative. Returns `Err` if negative.
+    pub fn ensure_non_negative(self) -> Result<Self, &'static str> {
+        if self.0 < 0 {
+            Err("amount must not be negative")
+        } else {
+            Ok(self)
+        }
     }
 
     /// Parse a decimal string like "5.30" into Koin.

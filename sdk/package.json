@@ -1,14 +1,28 @@
 {
   "name": "@tpt-solutions/koinon-sdk",
   "version": "0.1.0",
+  "type": "module",
   "description": "TypeScript SDK for the tpt-koinon payments protocol",
   "main": "dist/index.js",
+  "module": "dist/index.js",
   "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc",
     "lint": "eslint src/",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run build"
   },
   "keywords": ["tpt", "koinon", "payments", "agents", "micropayments"],
   "license": "MIT",

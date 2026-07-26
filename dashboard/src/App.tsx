@@ -5,6 +5,8 @@ import TransactionsPage from "./pages/Transactions.tsx";
 import EscrowsPage from "./pages/Escrows.tsx";
 import StreamsPage from "./pages/Streams.tsx";
 import RFPsPage from "./pages/RFPs.tsx";
+import NegotiationsPage from "./pages/Negotiations.tsx";
+import ReputationPage from "./pages/Reputation.tsx";
 import KnowledgePage from "./pages/Knowledge.tsx";
 import StatsPage from "./pages/Stats.tsx";
 import FiatPage from "./pages/Fiat.tsx";
@@ -17,6 +19,8 @@ const links = [
   { to: "/escrows", label: "Escrows" },
   { to: "/streams", label: "Streams" },
   { to: "/rfps", label: "RFPs" },
+  { to: "/negotiations", label: "Negotiations" },
+  { to: "/reputation", label: "Reputation" },
   { to: "/fiat", label: "Fiat Bridge" },
   { to: "/knowledge", label: "Knowledge" },
 ];
@@ -60,6 +64,8 @@ export default function App() {
           <Route path="/escrows" element={<EscrowsPage />} />
           <Route path="/streams" element={<StreamsPage />} />
           <Route path="/rfps" element={<RFPsPage />} />
+          <Route path="/negotiations" element={<NegotiationsPage />} />
+          <Route path="/reputation" element={<ReputationPage />} />
           <Route path="/fiat" element={<FiatPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
         </Routes>

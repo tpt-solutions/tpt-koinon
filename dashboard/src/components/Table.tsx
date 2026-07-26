@@ -53,15 +53,24 @@ export function Table<T>({ columns, data, empty = "No data" }: TableProps<T>) {
 export function Badge({ value }: { value: string }) {
   const colors: Record<string, string> = {
     active: "#22c55e",
+    suspended: "#eab308",
+    revoked: "#ef4444",
+    expired: "#64748b",
     Pending: "#eab308",
     Released: "#22c55e",
     Refunded: "#ef4444",
     Open: "#38bdf8",
     Closed: "#64748b",
+    Awarded: "#22c55e",
+    Submitted: "#38bdf8",
+    Accepted: "#22c55e",
+    Rejected: "#ef4444",
+    Withdrawn: "#64748b",
     Agreed: "#22c55e",
     TimedOut: "#eab308",
     Aborted: "#ef4444",
     Active: "#22c55e",
+    Paused: "#eab308",
     Terminated: "#64748b",
   };
   const color = colors[value] ?? "#94a3b8";

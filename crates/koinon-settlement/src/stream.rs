@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
 use koinon_core::koin::Koin;
+use koinon_core::transaction::{Transaction, TransactionKind};
+use koinon_ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -77,12 +79,18 @@ impl StreamingPayment {
             return Koin::ZERO;
         }
 
-        // rate_per_second * elapsed_secs in nano-Koin
+        // rate_per_second * elapsed_secs in nano-Koin, with overflow protection
         let raw_rate = self.rate_per_second.raw();
-        let stream_amount = Koin::from_raw(raw_rate * elapsed_secs);
+        let stream_amount = match raw_rate.checked_mul(elapsed_secs) {
+            Some(raw) => Koin::from_raw(raw),
+            None => self.max_total, // overflow => cap at max
+        };
 
         // Cap at max_total
-        let remaining = self.max_total - self.total_streamed;
+        let remaining = self
+            .max_total
+            .checked_sub(self.total_streamed)
+            .unwrap_or(Koin::ZERO);
         if stream_amount > remaining {
             remaining
         } else {
@@ -91,6 +99,7 @@ impl StreamingPayment {
     }
 
     /// Checkpoint: record the streamed amount and update state.
+    /// Returns the amount transferred (may be zero).
     pub fn checkpoint(
         &mut self,
         now: DateTime<Utc>,
@@ -100,10 +109,60 @@ impl StreamingPayment {
             return Ok(Koin::ZERO);
         }
 
-        self.total_streamed += amount;
+        self.total_streamed = self.total_streamed.checked_add(amount).unwrap_or(self.max_total);
         self.last_checkpoint = now;
 
         // Auto-terminate if we've hit the max
+        if self.total_streamed >= self.max_total {
+            self.state = StreamState::Terminated;
+            self.terminated_at = Some(now);
+        }
+
+        Ok(amount)
+    }
+
+    /// Checkpoint and atomically transfer the streamed amount on the ledger.
+    /// Verifies the conservation invariant after the transfer.
+    pub fn checkpoint_and_transfer(
+        &mut self,
+        now: DateTime<Utc>,
+        ledger: &mut Ledger,
+        nonces: &mut std::collections::HashMap<Uuid, u64>,
+    ) -> Result<Koin, crate::invariant::SettlementError> {
+        let amount = self.amount_since_checkpoint(now);
+        if amount.is_zero() {
+            return Ok(Koin::ZERO);
+        }
+
+        let pre_total = crate::invariant::total_balances(ledger);
+
+        // Transfer from payer to payee
+        let nonce = nonces.entry(self.payer_id).or_insert(0);
+        *nonce += 1;
+        let tx = Transaction::new(
+            TransactionKind::Stream,
+            self.payer_id,
+            self.payee_id,
+            amount,
+            None,
+            vec![],
+            *nonce,
+        );
+        ledger.append(tx).map_err(|e| {
+            crate::invariant::SettlementError::LedgerError(e.to_string())
+        })?;
+
+        let post_total = crate::invariant::total_balances(ledger);
+        if pre_total != post_total {
+            return Err(crate::invariant::SettlementError::ConservationViolation {
+                expected: pre_total,
+                actual: post_total,
+            });
+        }
+
+        self.total_streamed = self.total_streamed.checked_add(amount).unwrap_or(self.max_total);
+        self.last_checkpoint = now;
+
         if self.total_streamed >= self.max_total {
             self.state = StreamState::Terminated;
             self.terminated_at = Some(now);

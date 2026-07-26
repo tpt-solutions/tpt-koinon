@@ -35,7 +35,7 @@ pub fn total_balances(ledger: &Ledger) -> Koin {
     // Sum all balances.
     accounts
         .into_iter()
-        .fold(Koin::ZERO, |acc, acct| acc + ledger.balance_of(acct))
+        .fold(Koin::ZERO, |acc, acct| acc.checked_add(ledger.balance_of(acct)).unwrap_or(acc))
 }
 
 /// Verify the conservation invariant holds for the entire ledger.

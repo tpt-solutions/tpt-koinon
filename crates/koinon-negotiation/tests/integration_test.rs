@@ -101,7 +101,8 @@ fn autonomous_agent_lifecycle() {
         "llm_inference".into(),
         Koin::from_parts(5_000, 0),
         Utc::now() + chrono::Duration::hours(48),
-    );
+    )
+    .unwrap();
     assert!(rfp.is_open());
 
     let proposal_alpha = koinon_negotiation::Proposal::new(
@@ -109,13 +110,15 @@ fn autonomous_agent_lifecycle() {
         agent_alpha,
         Koin::from_parts(4_000, 0),
         "GPT-4 fine-tuning with RAG pipeline".into(),
-    );
+    )
+    .unwrap();
     let proposal_beta = koinon_negotiation::Proposal::new(
         rfp.id,
         agent_beta,
         Koin::from_parts(3_500, 0),
         "Llama-3 70B inference, self-hosted".into(),
-    );
+    )
+    .unwrap();
 
     assert_eq!(
         proposal_alpha.status,
@@ -126,7 +129,7 @@ fn autonomous_agent_lifecycle() {
         koinon_negotiation::ProposalStatus::Submitted
     );
 
-    rfp.close();
+    rfp.close().unwrap();
     assert_eq!(rfp.status, koinon_negotiation::RfpStatus::Closed);
 
     // ── Phase 5: Autonomous Negotiation ───────────────────────────
@@ -196,7 +199,7 @@ fn autonomous_agent_lifecycle() {
 
     // Transfer: principal -> agent_alpha (the agreed price)
     global_nonce += 1;
-    let payment = DirectTransfer::new(principal, agent_alpha, Koin::from_parts(4_000, 0));
+    let payment = DirectTransfer::new(principal, agent_alpha, Koin::from_parts(4_000, 0)).unwrap();
     payment.execute(&mut ledger, global_nonce).unwrap();
 
     // Verify balances

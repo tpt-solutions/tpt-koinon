@@ -55,7 +55,7 @@ impl DelegationChain {
     ) -> Result<Mandate, ChainError> {
         let parent = self
             .mandates
-            .iter()
+            .iter_mut()
             .find(|m| m.id == parent_mandate_id)
             .ok_or(ChainError::ParentNotFound(parent_mandate_id))?;
 
@@ -70,6 +70,13 @@ impl DelegationChain {
                 available: remaining,
             });
         }
+
+        parent.spent = parent.spent.checked_add(sub_budget).ok_or(
+            ChainError::InsufficientDelegationBudget {
+                requested: sub_budget,
+                available: remaining,
+            },
+        )?;
 
         let sub_mandate = Mandate::new(
             parent.agent_id,
@@ -91,10 +98,22 @@ impl DelegationChain {
             .find(|m| m.agent_id == agent_id && m.is_valid())
     }
 
-    /// Revoke all mandates for a given agent.
+    /// Revoke all mandates for a given agent and cascade to sub-agents.
     pub fn revoke_agent(&mut self, agent_id: Uuid) {
+        // Collect agent IDs to revoke: the target agent plus any sub-agents
+        // that were delegated from mandates owned by this agent.
+        let mut to_revoke: Vec<Uuid> = Vec::new();
+        to_revoke.push(agent_id);
+
+        // Find sub-agents delegated from this agent's mandates
+        for m in &self.mandates {
+            if m.principal_id == agent_id && m.is_valid() {
+                to_revoke.push(m.agent_id);
+            }
+        }
+
         for m in &mut self.mandates {
-            if m.agent_id == agent_id {
+            if to_revoke.contains(&m.agent_id) {
                 m.status = MandateStatus::Revoked;
             }
         }
@@ -105,14 +124,14 @@ impl DelegationChain {
         self.mandates
             .iter()
             .filter(|m| m.is_valid())
-            .fold(Koin::ZERO, |acc, m| acc + m.max_spend)
+            .fold(Koin::ZERO, |acc, m| acc.checked_add(m.max_spend).unwrap_or(acc))
     }
 
     /// Total amount spent across all mandates.
     pub fn total_spent(&self) -> Koin {
         self.mandates
             .iter()
-            .fold(Koin::ZERO, |acc, m| acc + m.spent)
+            .fold(Koin::ZERO, |acc, m| acc.checked_add(m.spent).unwrap_or(acc))
     }
 }
 

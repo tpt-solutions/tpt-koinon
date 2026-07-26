@@ -19,6 +19,8 @@ pub struct Ledger {
     order: Vec<TransactionId>,
     /// Per-account nonce tracking (monotonic, prevents replay).
     nonces: HashMap<Uuid, u64>,
+    /// Cached balances per account (O(1) lookup).
+    balances: HashMap<Uuid, Koin>,
 }
 
 impl Ledger {
@@ -28,6 +30,11 @@ impl Ledger {
 
     /// Append a transaction to the DAG. Returns the transaction ID on success.
     pub fn append(&mut self, tx: Transaction) -> Result<TransactionId, LedgerError> {
+        // Reject zero or negative amounts.
+        if tx.amount <= Koin::ZERO {
+            return Err(LedgerError::InvalidAmount(tx.amount));
+        }
+
         // Verify all parent references exist.
         for parent_id in &tx.parent_ids {
             if !self.transactions.contains_key(parent_id) {
@@ -47,7 +54,7 @@ impl Ledger {
                 });
             }
 
-            // Verify sufficient balance.
+            // Verify sufficient balance from cache (O(1)).
             let balance = self.balance_of(tx.from_account);
             if balance < tx.amount {
                 return Err(LedgerError::InsufficientBalance {
@@ -58,7 +65,15 @@ impl Ledger {
             }
 
             self.nonces.insert(tx.from_account, tx.nonce);
+            // Update sender balance in cache.
+            let sender_balance = self.balances.entry(tx.from_account).or_insert(Koin::ZERO);
+            *sender_balance = sender_balance.checked_sub(tx.amount).unwrap_or(Koin::ZERO);
         }
+
+        // Credit receiver in balance cache.
+        let receiver_balance = self.balances.entry(tx.to_account).or_insert(Koin::ZERO);
+        *receiver_balance = receiver_balance.checked_add(tx.amount).unwrap_or(*receiver_balance);
+
         let id = tx.id;
         self.transactions.insert(id, tx);
         self.order.push(id);
@@ -70,22 +85,9 @@ impl Ledger {
         self.transactions.get(id)
     }
 
-    /// Compute the balance of an account by replaying the DAG.
+    /// Get the cached balance of an account (O(1)).
     pub fn balance_of(&self, account: Uuid) -> Koin {
-        let mut inflow = Koin::ZERO;
-        let mut outflow = Koin::ZERO;
-
-        for tx_id in &self.order {
-            let tx = &self.transactions[tx_id];
-            if tx.to_account == account {
-                inflow += tx.amount;
-            }
-            if tx.from_account == account {
-                outflow += tx.amount;
-            }
-        }
-
-        inflow - outflow
+        self.balances.get(&account).copied().unwrap_or(Koin::ZERO)
     }
 
     /// Total number of transactions in the ledger.
@@ -106,6 +108,9 @@ impl Ledger {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum LedgerError {
+    #[error("invalid amount {0}: must be positive")]
+    InvalidAmount(Koin),
+
     #[error("parent transaction {0} not found")]
     ParentNotFound(TransactionId),
 

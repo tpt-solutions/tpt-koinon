@@ -31,8 +31,11 @@ impl Rfp {
         category: String,
         max_budget: Koin,
         deadline: DateTime<Utc>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, RfpError> {
+        if max_budget <= Koin::ZERO {
+            return Err(RfpError::InvalidAmount("max_budget must be positive".into()));
+        }
+        Ok(Self {
             id: Uuid::new_v4(),
             requester_id,
             description,
@@ -41,23 +44,33 @@ impl Rfp {
             deadline,
             status: RfpStatus::Open,
             created_at: Utc::now(),
-        }
+        })
     }
 
     pub fn is_open(&self) -> bool {
         self.status == RfpStatus::Open && Utc::now() < self.deadline
     }
 
-    pub fn close(&mut self) {
-        if self.status == RfpStatus::Open {
-            self.status = RfpStatus::Closed;
+    pub fn close(&mut self) -> Result<(), RfpError> {
+        if self.status != RfpStatus::Open {
+            return Err(RfpError::InvalidState(format!(
+                "cannot close RFP in {:?} state",
+                self.status
+            )));
         }
+        self.status = RfpStatus::Closed;
+        Ok(())
     }
 
-    pub fn award(&mut self) {
-        if self.status == RfpStatus::Closed {
-            self.status = RfpStatus::Awarded;
+    pub fn award(&mut self) -> Result<(), RfpError> {
+        if self.status != RfpStatus::Closed {
+            return Err(RfpError::InvalidState(format!(
+                "cannot award RFP in {:?} state",
+                self.status
+            )));
         }
+        self.status = RfpStatus::Awarded;
+        Ok(())
     }
 }
 
@@ -82,8 +95,11 @@ pub enum ProposalStatus {
 }
 
 impl Proposal {
-    pub fn new(rfp_id: Uuid, provider_id: Uuid, price: Koin, description: String) -> Self {
-        Self {
+    pub fn new(rfp_id: Uuid, provider_id: Uuid, price: Koin, description: String) -> Result<Self, RfpError> {
+        if price <= Koin::ZERO {
+            return Err(RfpError::InvalidAmount("proposal price must be positive".into()));
+        }
+        Ok(Self {
             id: Uuid::new_v4(),
             rfp_id,
             provider_id,
@@ -91,15 +107,40 @@ impl Proposal {
             description,
             status: ProposalStatus::Submitted,
             created_at: Utc::now(),
+        })
+    }
+
+    pub fn accept(&mut self) -> Result<(), RfpError> {
+        if self.status != ProposalStatus::Submitted {
+            return Err(RfpError::InvalidState(format!(
+                "cannot accept proposal in {:?} state",
+                self.status
+            )));
         }
-    }
-
-    pub fn accept(&mut self) {
         self.status = ProposalStatus::Accepted;
+        Ok(())
     }
 
-    pub fn reject(&mut self) {
+    pub fn reject(&mut self) -> Result<(), RfpError> {
+        if self.status != ProposalStatus::Submitted {
+            return Err(RfpError::InvalidState(format!(
+                "cannot reject proposal in {:?} state",
+                self.status
+            )));
+        }
         self.status = ProposalStatus::Rejected;
+        Ok(())
+    }
+
+    pub fn withdraw(&mut self) -> Result<(), RfpError> {
+        if self.status != ProposalStatus::Submitted {
+            return Err(RfpError::InvalidState(format!(
+                "cannot withdraw proposal in {:?} state",
+                self.status
+            )));
+        }
+        self.status = ProposalStatus::Withdrawn;
+        Ok(())
     }
 }
 
@@ -111,6 +152,12 @@ pub enum RfpError {
     NegotiationConcluded,
     #[error("proposal not found")]
     ProposalNotFound,
+    #[error("invalid amount: {0}")]
+    InvalidAmount(String),
+    #[error("invalid state transition: {0}")]
+    InvalidState(String),
+    #[error("proposal price exceeds RFP max_budget")]
+    ExceedsBudget,
 }
 
 #[cfg(test)]
@@ -129,14 +176,15 @@ mod tests {
             "compute".into(),
             koin("10.00"),
             Utc::now() + chrono::Duration::hours(24),
-        );
+        )
+        .unwrap();
         assert!(rfp.is_open());
 
-        rfp.close();
+        rfp.close().unwrap();
         assert!(!rfp.is_open());
         assert_eq!(rfp.status, RfpStatus::Closed);
 
-        rfp.award();
+        rfp.award().unwrap();
         assert_eq!(rfp.status, RfpStatus::Awarded);
     }
 
@@ -148,10 +196,11 @@ mod tests {
             Uuid::new_v4(),
             koin("8.50"),
             "I can provide 1M tokens".into(),
-        );
+        )
+        .unwrap();
         assert_eq!(proposal.status, ProposalStatus::Submitted);
 
-        proposal.accept();
+        proposal.accept().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Accepted);
     }
 }

@@ -1,0 +1,1391 @@
+openapi: "3.0.3"
+info:
+  title: tpt-koinon Control Plane API
+  description: |
+    REST API for the tpt-koinon micropayment network.
+    Enables human principals to fund accounts, issue mandates to AI agents,
+    and agents to discover, negotiate, and settle payments autonomously.
+
+    All monetary values are in nano-Koin (1 Koin = 10^-6 USD).
+    Authentication: X-API-Key header (default dev key: dev-key-12345).
+    Idempotency: Idempotency-Key header on POST endpoints for safe retries.
+    Pagination: limit/offset query params on list endpoints (default 50, max 200).
+    Filtering: query params on list endpoints (varies by resource).
+  version: "0.1.0"
+  contact:
+    name: TPT Solutions
+
+servers:
+  - url: http://localhost:8080
+    description: Local development
+
+security:
+  - ApiKeyAuth: []
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    Account:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        balance:
+          type: integer
+          description: Balance in nano-Koin
+
+    Mandate:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        principal_id:
+          type: string
+          format: uuid
+        agent_id:
+          type: string
+          format: uuid
+        max_spend:
+          type: integer
+        spent:
+          type: integer
+        status:
+          type: string
+          enum: [active, suspended, revoked, expired]
+
+    Transaction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          type: string
+        from_account:
+          type: string
+          format: uuid
+        to_account:
+          type: string
+          format: uuid
+        amount:
+          type: integer
+        nonce:
+          type: integer
+
+    Escrow:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        buyer_id:
+          type: string
+        seller_id:
+          type: string
+        platform_id:
+          type: string
+        price:
+          type: integer
+        platform_fee:
+          type: integer
+        state:
+          type: string
+          enum: [Pending, Released, Refunded]
+
+    StreamingPayment:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        payer_id:
+          type: string
+        payee_id:
+          type: string
+        rate_per_second:
+          type: integer
+        max_total:
+          type: integer
+        total_streamed:
+          type: integer
+        state:
+          type: string
+          enum: [Active, Paused, Terminated]
+        started_at:
+          type: string
+          format: date-time
+        last_checkpoint:
+          type: string
+          format: date-time
+
+    RFP:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        requester_id:
+          type: string
+        description:
+          type: string
+        category:
+          type: string
+        max_budget:
+          type: integer
+        status:
+          type: string
+          enum: [Open, Closed, Awarded, Expired]
+        deadline:
+          type: string
+          format: date-time
+
+    Proposal:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        rfp_id:
+          type: string
+        provider_id:
+          type: string
+        price:
+          type: integer
+        description:
+          type: string
+        status:
+          type: string
+          enum: [Submitted, Accepted, Rejected, Withdrawn]
+
+    Negotiation:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        buyer_id:
+          type: string
+        seller_id:
+          type: string
+        service:
+          type: string
+        outcome:
+          type: string
+        agreed_price:
+          type: integer
+
+    AgentFact:
+      type: object
+      properties:
+        subject:
+          type: string
+        predicate:
+          type: string
+        object:
+          type: string
+        confidence:
+          type: number
+
+    Reputation:
+      type: object
+      properties:
+        provider:
+          type: string
+        average:
+          type: number
+        count:
+          type: integer
+
+    FiatTransaction:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        account_id:
+          type: string
+        type:
+          type: string
+          enum: [on-ramp, off-ramp]
+        amount:
+          type: integer
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        reference:
+          type: string
+
+    Webhook:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        url:
+          type: string
+          format: uri
+        events:
+          type: array
+          items:
+            type: string
+        secret:
+          type: string
+        active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    Stats:
+      type: object
+      properties:
+        transactions:
+          type: integer
+        accounts:
+          type: integer
+        mandates:
+          type: integer
+        escrows:
+          type: integer
+        streams:
+          type: integer
+        rfps:
+          type: integer
+        proposals:
+          type: integer
+        negotiations:
+          type: integer
+        knowledge_facts:
+          type: integer
+
+    PaginatedResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items: {}
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+
+paths:
+  /health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+  /stats:
+    get:
+      summary: System statistics
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+
+  /accounts:
+    get:
+      summary: List accounts
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: min_balance
+          in: query
+          schema:
+            type: integer
+          description: Filter accounts with balance >= min_balance
+      responses:
+        "200":
+          description: Paginated accounts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Account"
+    post:
+      summary: Create account
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+
+  /accounts/fund:
+    post:
+      summary: Fund account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id, amount]
+              properties:
+                account_id:
+                  type: string
+                amount:
+                  type: integer
+      responses:
+        "200":
+          description: Updated account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+
+  /accounts/balance:
+    get:
+      summary: Get account balance
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Account"
+
+  /mandates:
+    get:
+      summary: List mandates
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: agent_id
+          in: query
+          schema:
+            type: string
+          description: Filter by agent ID
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, suspended, revoked, expired]
+          description: Filter by status
+      responses:
+        "200":
+          description: Paginated mandates
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Mandate"
+    post:
+      summary: Issue mandate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [principal_id, agent_id, max_spend]
+              properties:
+                principal_id:
+                  type: string
+                agent_id:
+                  type: string
+                max_spend:
+                  type: integer
+      responses:
+        "201":
+          description: Created mandate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mandate"
+
+  /mandates/revoke:
+    post:
+      summary: Revoke mandate
+      parameters:
+        - name: mandate_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Revoked mandate
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Mandate"
+
+  /transfers:
+    post:
+      summary: Transfer between accounts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_account, to_account, amount]
+              properties:
+                from_account:
+                  type: string
+                to_account:
+                  type: string
+                amount:
+                  type: integer
+      responses:
+        "200":
+          description: Transaction ID
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transaction_id:
+                    type: string
+
+  /transactions:
+    get:
+      summary: List transactions
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: from_account
+          in: query
+          schema:
+            type: string
+          description: Filter by source account
+        - name: to_account
+          in: query
+          schema:
+            type: string
+          description: Filter by destination account
+        - name: kind
+          in: query
+          schema:
+            type: string
+          description: Filter by transaction kind
+      responses:
+        "200":
+          description: Paginated transactions
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Transaction"
+
+  /escrows:
+    get:
+      summary: List escrows
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: buyer_id
+          in: query
+          schema:
+            type: string
+        - name: seller_id
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [Pending, Released, Refunded]
+      responses:
+        "200":
+          description: Paginated escrows
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Escrow"
+    post:
+      summary: Create escrow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [buyer_id, seller_id, price]
+              properties:
+                buyer_id:
+                  type: string
+                seller_id:
+                  type: string
+                price:
+                  type: integer
+                platform_fee:
+                  type: integer
+                  default: 0
+      responses:
+        "201":
+          description: Created escrow
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Escrow"
+
+  /escrows/release:
+    post:
+      summary: Release escrow
+      parameters:
+        - name: escrow_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Released escrow
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Escrow"
+
+  /escrows/refund:
+    post:
+      summary: Refund escrow
+      parameters:
+        - name: escrow_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Refunded escrow
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Escrow"
+
+  /streams:
+    get:
+      summary: List streaming payments
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: payer_id
+          in: query
+          schema:
+            type: string
+        - name: payee_id
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [Active, Paused, Terminated]
+      responses:
+        "200":
+          description: Paginated streaming payments
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/StreamingPayment"
+    post:
+      summary: Create streaming payment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payer_id, payee_id, rate_per_second, max_total]
+              properties:
+                payer_id:
+                  type: string
+                payee_id:
+                  type: string
+                rate_per_second:
+                  type: integer
+                max_total:
+                  type: integer
+      responses:
+        "201":
+          description: Created stream
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StreamingPayment"
+
+  /streams/checkpoint:
+    post:
+      summary: Checkpoint streaming payment
+      parameters:
+        - name: stream_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Checkpoint result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stream:
+                    $ref: "#/components/schemas/StreamingPayment"
+                  amount:
+                    type: integer
+                  transferred:
+                    type: boolean
+
+  /rfps:
+    get:
+      summary: List RFPs
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: requester_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [Open, Closed, Awarded, Expired]
+        - name: category
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated RFPs
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/RFP"
+    post:
+      summary: Create RFP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requester_id, description, category, max_budget]
+              properties:
+                requester_id:
+                  type: string
+                description:
+                  type: string
+                category:
+                  type: string
+                max_budget:
+                  type: integer
+      responses:
+        "201":
+          description: Created RFP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RFP"
+
+  /rfps/close:
+    post:
+      summary: Close RFP
+      parameters:
+        - name: rfp_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Closed RFP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RFP"
+
+  /proposals:
+    get:
+      summary: List proposals
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: rfp_id
+          in: query
+          schema:
+            type: string
+        - name: provider_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [Submitted, Accepted, Rejected, Withdrawn]
+      responses:
+        "200":
+          description: Paginated proposals
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Proposal"
+    post:
+      summary: Submit proposal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rfp_id, provider_id, price, description]
+              properties:
+                rfp_id:
+                  type: string
+                provider_id:
+                  type: string
+                price:
+                  type: integer
+                description:
+                  type: string
+      responses:
+        "201":
+          description: Created proposal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+
+  /proposals/accept:
+    post:
+      summary: Accept proposal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposal_id]
+              properties:
+                proposal_id:
+                  type: string
+      responses:
+        "200":
+          description: Accepted proposal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+
+  /proposals/reject:
+    post:
+      summary: Reject proposal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [proposal_id]
+              properties:
+                proposal_id:
+                  type: string
+      responses:
+        "200":
+          description: Rejected proposal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Proposal"
+
+  /negotiations:
+    get:
+      summary: List negotiations
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: buyer_id
+          in: query
+          schema:
+            type: string
+        - name: seller_id
+          in: query
+          schema:
+            type: string
+        - name: outcome
+          in: query
+          schema:
+            type: string
+            enum: [Agreed, TimedOut, Aborted]
+      responses:
+        "200":
+          description: Paginated negotiations
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Negotiation"
+    post:
+      summary: Create negotiation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [buyer_id, seller_id, service]
+              properties:
+                buyer_id:
+                  type: string
+                seller_id:
+                  type: string
+                service:
+                  type: string
+      responses:
+        "201":
+          description: Created negotiation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /negotiations/conclude:
+    post:
+      summary: Conclude negotiation
+      parameters:
+        - name: negotiation_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                outcome:
+                  type: string
+                agreed_price:
+                  type: integer
+      responses:
+        "200":
+          description: Concluded negotiation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Negotiation"
+
+  /reputation:
+    get:
+      summary: Get provider reputation
+      parameters:
+        - name: provider_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Reputation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reputation"
+
+  /reputation/rate:
+    post:
+      summary: Rate provider
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_id, rating]
+              properties:
+                provider_id:
+                  type: string
+                rating:
+                  type: integer
+                  minimum: 1
+                  maximum: 5
+      responses:
+        "200":
+          description: Updated reputation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reputation"
+
+  /facts:
+    get:
+      summary: Query knowledge facts
+      parameters:
+        - name: subject
+          in: query
+          schema:
+            type: string
+        - name: predicate
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Paginated facts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/AgentFact"
+
+  /facts/assert:
+    post:
+      summary: Assert knowledge fact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject, predicate, object]
+              properties:
+                subject:
+                  type: string
+                predicate:
+                  type: string
+                object:
+                  type: string
+                confidence:
+                  type: number
+                  default: 1.0
+      responses:
+        "201":
+          description: Created fact
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentFact"
+
+  /fiat/on-ramp:
+    post:
+      summary: Fiat deposit (on-ramp)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id, amount, reference]
+              properties:
+                account_id:
+                  type: string
+                amount:
+                  type: integer
+                reference:
+                  type: string
+      responses:
+        "200":
+          description: Fiat transaction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FiatTransaction"
+
+  /fiat/off-ramp:
+    post:
+      summary: Fiat withdrawal (off-ramp)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [account_id, amount, reference]
+              properties:
+                account_id:
+                  type: string
+                amount:
+                  type: integer
+                reference:
+                  type: string
+      responses:
+        "200":
+          description: Fiat transaction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FiatTransaction"
+
+  /fiat/transactions:
+    get:
+      summary: List fiat transactions
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Paginated fiat transactions
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/FiatTransaction"
+
+  /webhooks:
+    post:
+      summary: Create webhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url, events]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                events:
+                  type: array
+                  items:
+                    type: string
+                  description: "Event types to subscribe to (e.g. escrow.released, *)"
+      responses:
+        "201":
+          description: Created webhook
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Webhook"
+
+  /webhooks/list:
+    get:
+      summary: List webhooks
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Paginated webhooks
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Webhook"
+
+  /webhooks/delete:
+    post:
+      summary: Delete webhook
+      parameters:
+        - name: webhook_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+
+  /simulate/transfer:
+    post:
+      summary: Simulate transfer (dry run)
+      description: Check if a transfer would be authorized under a mandate without executing it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mandate_id, amount]
+              properties:
+                mandate_id:
+                  type: string
+                amount:
+                  type: integer
+      responses:
+        "200":
+          description: Simulation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorized:
+                    type: boolean
+                  reason:
+                    type: string
+
+  /transparency/mandates/spend:
+    get:
+      summary: Mandate spend history (public read-only)
+      parameters:
+        - name: mandate_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Paginated transactions
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Transaction"
+
+  /transparency/accounts/transactions:
+    get:
+      summary: Account transaction history (public read-only)
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+      responses:
+        "200":
+          description: Paginated transactions
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/PaginatedResponse"
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Transaction"

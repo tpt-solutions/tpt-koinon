@@ -17,7 +17,7 @@ export default function StatsPage() {
     return (
       <>
         <PageTitle>Dashboard</PageTitle>
-        <div style={{
+        <div role="alert" style={{
           padding: 16,
           background: "#1e293b",
           borderRadius: 8,

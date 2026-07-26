@@ -53,7 +53,7 @@ impl Mandate {
     }
 
     pub fn remaining_budget(&self) -> Koin {
-        self.max_spend - self.spent
+        self.max_spend.checked_sub(self.spent).unwrap_or(Koin::ZERO)
     }
 
     pub fn is_valid(&self) -> bool {
@@ -68,12 +68,19 @@ impl Mandate {
         true
     }
 
-    pub fn authorize(&mut self, amount: Koin) -> Result<(), MandateError> {
+    pub fn authorize(&mut self, amount: Koin, category: Option<&str>) -> Result<(), MandateError> {
         if !self.is_valid() {
             return Err(MandateError::InvalidMandate);
         }
         if !self.allowed_categories.is_empty() {
-            return Err(MandateError::CategoryMismatch);
+            match category {
+                None => return Err(MandateError::CategoryMismatch),
+                Some(cat) => {
+                    if !self.allowed_categories.iter().any(|c| c == cat) {
+                        return Err(MandateError::CategoryMismatch);
+                    }
+                }
+            }
         }
         let remaining = self.remaining_budget();
         if amount > remaining {
@@ -82,7 +89,7 @@ impl Mandate {
                 available: remaining,
             });
         }
-        self.spent += amount;
+        self.spent = self.spent.checked_add(amount).ok_or(MandateError::ArithmeticOverflow)?;
         Ok(())
     }
 }
@@ -95,4 +102,6 @@ pub enum MandateError {
     CategoryMismatch,
     #[error("insufficient budget: requested {requested}, available {available}")]
     InsufficientBudget { requested: Koin, available: Koin },
+    #[error("arithmetic overflow in budget tracking")]
+    ArithmeticOverflow,
 }

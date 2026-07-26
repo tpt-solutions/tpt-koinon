@@ -62,6 +62,16 @@ impl NegotiationRound {
             self.outcome = Some(NegotiationOutcome::TimedOut);
             return Err(crate::rfp::RfpError::NegotiationConcluded);
         }
+        if offer.from_agent != self.buyer_id && offer.from_agent != self.seller_id {
+            return Err(crate::rfp::RfpError::InvalidAmount(
+                "offer from_agent must be buyer or seller".into(),
+            ));
+        }
+        if offer.price <= Koin::ZERO {
+            return Err(crate::rfp::RfpError::InvalidAmount(
+                "offer price must be positive".into(),
+            ));
+        }
         self.rounds.push(offer);
         Ok(())
     }

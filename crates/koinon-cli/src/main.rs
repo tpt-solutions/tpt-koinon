@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use koinon_core::koin::Koin;
 use koinon_core::transaction::{Transaction, TransactionKind};
 use koinon_ledger::{Account, Ledger};
-use koinon_mandate::{DelegationChain, MandateStore, RbacPolicy};
+use koinon_mandate::{DelegationChain, MandateStore};
 use koinon_negotiation::{AgentKnowledge, NegotiationRound, Offer, Proposal, ReputationStore, Rfp};
 use koinon_settlement::{DirectTransfer, Escrow, StreamingPayment};
 use uuid::Uuid;
@@ -189,7 +189,6 @@ struct AppState {
     accounts: Vec<Account>,
     mandate_store: MandateStore,
     chain: DelegationChain,
-    rbac: RbacPolicy,
     reputation: ReputationStore,
     knowledge: AgentKnowledge,
     next_nonce: u64,
@@ -199,22 +198,25 @@ struct AppState {
     escrows: std::collections::HashMap<Uuid, Escrow>,
     /// Active streaming payments indexed by ID.
     streams: std::collections::HashMap<Uuid, StreamingPayment>,
+    /// Shared treasury account for escrow fees.
+    treasury_id: Uuid,
 }
 
 impl AppState {
     fn new() -> Self {
+        let treasury_id = Uuid::new_v4();
         Self {
             ledger: Ledger::new(),
             accounts: Vec::new(),
             mandate_store: MandateStore::new(),
             chain: DelegationChain::new(Uuid::nil()),
-            rbac: RbacPolicy::new(),
             reputation: ReputationStore::new(),
             knowledge: AgentKnowledge::new(),
             next_nonce: 1,
             account_nonces: std::collections::HashMap::new(),
             escrows: std::collections::HashMap::new(),
             streams: std::collections::HashMap::new(),
+            treasury_id,
         }
     }
 
@@ -253,9 +255,11 @@ impl AppState {
     }
 
     /// Transfer between two accounts on the ledger.
+    /// Enforces mandate budget if the sender is an agent under a mandate.
     fn transfer(&mut self, from: Uuid, to: Uuid, amount: Koin) -> Result<Uuid> {
+        self.mandate_store.authorize_for_agent(from, amount)?;
         let nonce = self.nonce_for(from);
-        let payment = DirectTransfer::new(from, to, amount);
+        let payment = DirectTransfer::new(from, to, amount)?;
         let tx_id = payment.execute(&mut self.ledger, nonce)?;
         Ok(tx_id)
     }
@@ -286,9 +290,7 @@ fn main() -> Result<()> {
         }
         Commands::Transfer { from, to, amount } => {
             let koin = Koin::from_decimal(&amount)?;
-            let nonce = state.nonce_for(from);
-            let payment = DirectTransfer::new(from, to, koin);
-            let tx_id = payment.execute(&mut state.ledger, nonce)?;
+            let tx_id = state.transfer(from, to, koin)?;
             println!(
                 "Transferred {} from {} to {} (tx: {})",
                 koin, from, to, tx_id
@@ -300,7 +302,9 @@ fn main() -> Result<()> {
             limit,
         } => {
             let koin = Koin::from_decimal(&limit)?;
-            state.chain = DelegationChain::new(principal);
+            if state.chain.principal_id == Uuid::nil() || state.chain.principal_id != principal {
+                state.chain = DelegationChain::new(principal);
+            }
             let mandate = state.chain.issue_direct(agent, koin, vec![], None);
             state.mandate_store.insert(mandate.clone());
             println!(
@@ -335,7 +339,7 @@ fn main() -> Result<()> {
         } => {
             let price_koin = Koin::from_decimal(&price)?;
             let fee_koin = Koin::from_decimal(&fee)?;
-            let platform = state.create_account();
+            let platform = state.treasury_id;
             let escrow = Escrow::new(buyer, seller, platform, price_koin, fee_koin)?;
 
             // Deduct price from buyer into escrow
@@ -354,53 +358,56 @@ fn main() -> Result<()> {
             println!("  Escrow ID: {}", escrow.id);
         }
         Commands::ReleaseEscrow { escrow_id } => {
-            let escrow = state
-                .escrows
-                .get_mut(&escrow_id)
-                .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
+            let (seller, platform, seller_proceeds, fee) = {
+                let escrow = state
+                    .escrows
+                    .get_mut(&escrow_id)
+                    .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
 
-            if escrow.state != koinon_settlement::EscrowState::Pending {
-                anyhow::bail!(
-                    "Escrow is not in Pending state (current: {:?})",
-                    escrow.state
-                );
-            }
+                if escrow.state != koinon_settlement::EscrowState::Pending {
+                    anyhow::bail!(
+                        "Escrow is not in Pending state (current: {:?})",
+                        escrow.state
+                    );
+                }
 
-            let seller = escrow.seller_id;
-            let platform = escrow.platform_account_id;
-            let seller_proceeds = escrow.seller_proceeds();
-            let fee = escrow.platform_fee;
+                let seller = escrow.seller_id;
+                let platform = escrow.platform_account_id;
+                let seller_proceeds = escrow.seller_proceeds();
+                let fee = escrow.platform_fee;
 
-            escrow.release()?;
+                // Release escrow — this atomically moves funds on the ledger
+                escrow.release(&mut state.ledger, &mut state.account_nonces)?;
 
-            // Transfer seller proceeds and platform fee
-            state.transfer(platform, seller, seller_proceeds)?;
+                (seller, platform, seller_proceeds, fee)
+            };
             println!(
-                "Released escrow {} → seller {} received {}, platform {} received {}",
+                "Released escrow {} → seller {} received {}, platform {} retained {}",
                 escrow_id, seller, seller_proceeds, platform, fee
             );
         }
         Commands::RefundEscrow { escrow_id } => {
-            let escrow = state
-                .escrows
-                .get_mut(&escrow_id)
-                .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
+            let (buyer, price) = {
+                let escrow = state
+                    .escrows
+                    .get_mut(&escrow_id)
+                    .ok_or_else(|| anyhow::anyhow!("Escrow {} not found", escrow_id))?;
 
-            if escrow.state != koinon_settlement::EscrowState::Pending {
-                anyhow::bail!(
-                    "Escrow is not in Pending state (current: {:?})",
-                    escrow.state
-                );
-            }
+                if escrow.state != koinon_settlement::EscrowState::Pending {
+                    anyhow::bail!(
+                        "Escrow is not in Pending state (current: {:?})",
+                        escrow.state
+                    );
+                }
 
-            let buyer = escrow.buyer_id;
-            let platform = escrow.platform_account_id;
-            let price = escrow.price;
+                let buyer = escrow.buyer_id;
+                let price = escrow.price;
 
-            escrow.refund()?;
+                // Refund escrow — this atomically moves funds on the ledger
+                escrow.refund(&mut state.ledger, &mut state.account_nonces)?;
 
-            // Return price from platform to buyer
-            state.transfer(platform, buyer, price)?;
+                (buyer, price)
+            };
             println!(
                 "Refunded escrow {} → buyer {} received {}",
                 escrow_id, buyer, price
@@ -423,20 +430,18 @@ fn main() -> Result<()> {
             println!("  Stream ID: {}", stream.id);
         }
         Commands::CheckpointStream { stream_id } => {
-            let (payer, payee, amount) = {
+            let amount = {
                 let stream = state
                     .streams
                     .get_mut(&stream_id)
                     .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
                 let now = chrono::Utc::now();
-                let amount = stream.checkpoint(now)?;
-                (stream.payer_id, stream.payee_id, amount)
+                stream.checkpoint_and_transfer(now, &mut state.ledger, &mut state.account_nonces)?
             };
 
             if amount.is_zero() {
                 println!("No amount accrued since last checkpoint");
             } else {
-                state.transfer(payer, payee, amount)?;
                 let stream = state.streams.get(&stream_id).unwrap();
                 println!(
                     "Stream {} checkpointed: {} transferred (total streamed: {}, state: {:?})",
@@ -461,19 +466,17 @@ fn main() -> Result<()> {
             println!("Stream {} resumed", stream_id);
         }
         Commands::TerminateStream { stream_id } => {
-            let (payer, payee, amount) = {
+            let amount = {
                 let stream = state
                     .streams
                     .get_mut(&stream_id)
                     .ok_or_else(|| anyhow::anyhow!("Stream {} not found", stream_id))?;
                 let now = chrono::Utc::now();
-                let amount = stream.checkpoint(now)?;
+                let amount =
+                    stream.checkpoint_and_transfer(now, &mut state.ledger, &mut state.account_nonces)?;
                 stream.terminate(now)?;
-                (stream.payer_id, stream.payee_id, amount)
+                amount
             };
-            if !amount.is_zero() {
-                state.transfer(payer, payee, amount)?;
-            }
             let stream = state.streams.get(&stream_id).unwrap();
             println!(
                 "Stream {} terminated (final transfer: {}, total streamed: {})",
@@ -493,7 +496,7 @@ fn main() -> Result<()> {
                 category,
                 budget_koin,
                 chrono::Utc::now() + chrono::Duration::hours(24),
-            );
+            )?;
             println!("Created RFP {} (budget: {})", rfp.id, budget_koin);
         }
         Commands::SubmitProposal {
@@ -503,7 +506,7 @@ fn main() -> Result<()> {
             description,
         } => {
             let price_koin = Koin::from_decimal(&price)?;
-            let proposal = Proposal::new(rfp, provider, price_koin, description);
+            let proposal = Proposal::new(rfp, provider, price_koin, description)?;
             println!("Submitted proposal {} to RFP {}", proposal.id, rfp);
         }
         Commands::Negotiate {
@@ -776,7 +779,7 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         "compute".into(),
         Koin::from_parts(5_000, 0),
         chrono::Utc::now() + chrono::Duration::hours(48),
-    );
+    )?;
     println!("RFP {} created (budget: {})", rfp.id, rfp.max_budget);
 
     let proposal = Proposal::new(
@@ -784,13 +787,13 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         agent_compute,
         Koin::from_parts(4_500, 0),
         "Fine-tuning on 8x A100, 48h turnaround".into(),
-    );
+    )?;
     println!(
         "Proposal {} submitted (price: {})",
         proposal.id, proposal.price
     );
 
-    rfp.close();
+    rfp.close()?;
     println!("RFP closed for submissions");
 
     // ── Phase 5: Escrow Settlement ─────────────────────────────────
@@ -821,9 +824,8 @@ fn run_demo(state: &mut AppState) -> Result<()> {
     // Release escrow: seller gets price - fee, platform keeps fee
     let seller_proceeds = escrow.seller_proceeds();
     let fee = escrow.platform_fee;
-    escrow.release()?;
+    escrow.release(&mut state.ledger, &mut state.account_nonces)?;
     state.escrows.insert(escrow.id, escrow.clone());
-    state.transfer(platform, agent_data, seller_proceeds)?;
     println!(
         "Released escrow → agent_data received {}, platform retained {}",
         seller_proceeds, fee

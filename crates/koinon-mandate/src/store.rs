@@ -73,30 +73,120 @@ impl MandateStore {
             .get_mut(mandate_id)
             .ok_or(crate::chain::ChainError::ParentNotFound(*mandate_id))?;
 
-        if !mandate.is_valid() {
-            return Err(crate::chain::ChainError::ParentNotActive(*mandate_id));
-        }
+        // Delegate to the mandate's own authorize method for unified validation.
+        mandate.authorize(amount, None).map_err(|e| match e {
+            koinon_core::mandate::MandateError::InvalidMandate => {
+                crate::chain::ChainError::ParentNotActive(*mandate_id)
+            }
+            koinon_core::mandate::MandateError::InsufficientBudget {
+                requested,
+                available,
+            } => crate::chain::ChainError::InsufficientDelegationBudget {
+                requested,
+                available,
+            },
+            koinon_core::mandate::MandateError::CategoryMismatch => {
+                crate::chain::ChainError::InsufficientDelegationBudget {
+                    requested: amount,
+                    available: Koin::ZERO,
+                }
+            }
+            koinon_core::mandate::MandateError::ArithmeticOverflow => {
+                crate::chain::ChainError::InsufficientDelegationBudget {
+                    requested: amount,
+                    available: Koin::ZERO,
+                }
+            }
+        })
+    }
 
-        let remaining = mandate.remaining_budget();
-        if amount > remaining {
-            return Err(crate::chain::ChainError::InsufficientDelegationBudget {
-                requested: amount,
-                available: remaining,
-            });
-        }
+    /// Authorize a spend with a specific category against a mandate.
+    pub fn authorize_spend_with_category(
+        &mut self,
+        mandate_id: &MandateId,
+        amount: Koin,
+        category: Option<&str>,
+    ) -> Result<(), crate::chain::ChainError> {
+        let mandate = self
+            .mandates
+            .get_mut(mandate_id)
+            .ok_or(crate::chain::ChainError::ParentNotFound(*mandate_id))?;
 
-        mandate.spent += amount;
+        mandate.authorize(amount, category).map_err(|e| match e {
+            koinon_core::mandate::MandateError::InvalidMandate => {
+                crate::chain::ChainError::ParentNotActive(*mandate_id)
+            }
+            koinon_core::mandate::MandateError::InsufficientBudget {
+                requested,
+                available,
+            } => crate::chain::ChainError::InsufficientDelegationBudget {
+                requested,
+                available,
+            },
+            koinon_core::mandate::MandateError::CategoryMismatch => {
+                crate::chain::ChainError::InsufficientDelegationBudget {
+                    requested: amount,
+                    available: Koin::ZERO,
+                }
+            }
+            koinon_core::mandate::MandateError::ArithmeticOverflow => {
+                crate::chain::ChainError::InsufficientDelegationBudget {
+                    requested: amount,
+                    available: Koin::ZERO,
+                }
+            }
+        })
+    }
+
+    /// Find and authorize a spend for the first active mandate of an agent.
+    /// Returns Ok if any active mandate covers the spend, or Ok if the agent has no mandate.
+    pub fn authorize_for_agent(
+        &mut self,
+        agent_id: Uuid,
+        amount: Koin,
+    ) -> Result<(), crate::chain::ChainError> {
+        let mandates: Vec<MandateId> = self
+            .by_agent
+            .get(&agent_id)
+            .map(|ids| ids.clone())
+            .unwrap_or_default();
+
+        for mid in mandates {
+            if let Some(m) = self.mandates.get(&mid) {
+                if m.is_valid() && m.remaining_budget() >= amount {
+                    return self.authorize_spend(&mid, amount);
+                }
+            }
+        }
+        // No mandate found — principal account, allow freely
         Ok(())
     }
 
-    /// Revoke a mandate.
+    /// Revoke a mandate and cascade to all sub-agents delegated from it.
     pub fn revoke(&mut self, mandate_id: &MandateId) -> bool {
-        if let Some(m) = self.mandates.get_mut(mandate_id) {
-            m.status = MandateStatus::Revoked;
-            true
-        } else {
-            false
+        let agent_id = match self.mandates.get(mandate_id) {
+            Some(m) => m.agent_id,
+            None => return false,
+        };
+
+        // Collect all mandate IDs to revoke: the target plus any sub-agent mandates
+        let mut to_revoke: Vec<MandateId> = Vec::new();
+        to_revoke.push(*mandate_id);
+
+        // Find mandates where this agent is the principal (i.e., sub-agent delegations)
+        for (id, m) in &self.mandates {
+            if m.principal_id == agent_id && m.is_valid() {
+                to_revoke.push(*id);
+            }
         }
+
+        for mid in &to_revoke {
+            if let Some(m) = self.mandates.get_mut(mid) {
+                m.status = MandateStatus::Revoked;
+            }
+        }
+
+        true
     }
 
     /// Total number of mandates in the store.

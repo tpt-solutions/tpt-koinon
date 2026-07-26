@@ -4,12 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+postgres = ["dep:tokio-postgres", "dep:deadpool-postgres"]
+
 [dependencies]
 koinon-core = { workspace = true }
 koinon-ledger = { workspace = true }
 koinon-settlement = { workspace = true }
-tokio-postgres = { workspace = true }
-deadpool-postgres = { workspace = true }
+tokio-postgres = { workspace = true, optional = true }
+deadpool-postgres = { workspace = true, optional = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true }

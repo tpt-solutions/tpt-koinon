@@ -18,13 +18,23 @@ pub struct DirectTransfer {
 }
 
 impl DirectTransfer {
-    pub fn new(from: Uuid, to: Uuid, amount: Koin) -> Self {
-        Self {
+    pub fn new(from: Uuid, to: Uuid, amount: Koin) -> Result<Self, crate::invariant::SettlementError> {
+        if amount <= Koin::ZERO {
+            return Err(crate::invariant::SettlementError::InvalidEscrow(
+                "transfer amount must be positive".into(),
+            ));
+        }
+        if from == to {
+            return Err(crate::invariant::SettlementError::InvalidEscrow(
+                "cannot transfer to self".into(),
+            ));
+        }
+        Ok(Self {
             from,
             to,
             amount,
             mandate_id: None,
-        }
+        })
     }
 
     /// Execute the transfer against the ledger.
@@ -89,7 +99,7 @@ mod tests {
         ledger.append(deposit).unwrap();
 
         // Transfer 25.50 from alice to bob
-        let xfer = DirectTransfer::new(alice, bob, koin("25.50"));
+        let xfer = DirectTransfer::new(alice, bob, koin("25.50")).unwrap();
         xfer.execute(&mut ledger, 1).unwrap();
 
         assert_eq!(ledger.balance_of(alice), koin("74.50"));
