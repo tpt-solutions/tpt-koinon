@@ -79,6 +79,21 @@ Tracks all implementation work across project phases. Source: spec.txt v0.1.0 (2
 | Telos specs | Formal verification specs — **all 4 verified by tpt-telos** | ✅ Verified |
 | tpt-telos | Built from GitHub (tpt-telos 0.1.0) | ✅ Available locally |
 
+## Security Audit Results (2026-07-24)
+| Issue | Severity | Status |
+|-------|----------|--------|
+| Negative amounts in fund/transfer/escrow | CRITICAL | ✅ Fixed — all financial inputs validated > 0 |
+| Escrow release allows negative balances | CRITICAL | ✅ Fixed — balance check before debit + funds locked at creation |
+| No authentication | HIGH | ⚠️ Noted — requires API key/token auth middleware (production TODO) |
+| float64 for money in Go API | HIGH | ⚠️ Noted — Rust core uses Koin(i128); Go uses float64 for API compat |
+| Concurrent map races | HIGH | ✅ Fixed — sync.RWMutex on all state maps |
+| No persistence in Go API | HIGH | ⚠️ Noted — koinon-persistence crate exists but not wired to Go API |
+| No rate limiting | HIGH | ⚠️ Noted — production TODO |
+| CORS * wildcard | MEDIUM | ⚠️ Noted — restrict to dashboard origin in production |
+| NoTls for Postgres | MEDIUM | ⚠️ Noted — use TLS in production config |
+| Broken checkpoint timing | MEDIUM | ✅ Fixed — tracks LastCheckpoint, computes elapsed correctly |
+| Koin wrapping arithmetic | LOW | ⚠️ Noted — checked_add/checked_sub exist but not used by operators |
+
 ## Formal Verification Results (tpt-telos)
 | Spec | Constraints | Result |
 |------|-------------|--------|

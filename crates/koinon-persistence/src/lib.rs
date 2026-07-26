@@ -36,6 +36,9 @@ pub enum PersistenceError {
         expected: u64,
         actual: u64,
     },
+    #[cfg(feature = "postgres")]
+    #[error("pool config error: {0}")]
+    PoolConfig(String),
 }
 
 /// Configuration for connecting to a Keystone/Postgres instance.
@@ -465,20 +468,12 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
             &self.pool
         }
     }
-
-    // Add PoolConfig variant to PersistenceError for postgres feature
-    impl super::PersistenceError {
-        pub fn pool_config(msg: String) -> Self {
-            Self::PoolConfig(msg)
-        }
-    }
 }
 
 // Re-export Postgres types when feature is enabled
 #[cfg(feature = "postgres")]
 pub use postgres_impl::PersistentLedger;
 
-// Add PoolConfig variant when postgres feature is enabled
 #[cfg(feature = "postgres")]
 impl From<deadpool_postgres::PoolError> for PersistenceError {
     fn from(e: deadpool_postgres::PoolError) -> Self {
@@ -490,5 +485,66 @@ impl From<deadpool_postgres::PoolError> for PersistenceError {
 impl From<tokio_postgres::Error> for PersistenceError {
     fn from(e: tokio_postgres::Error) -> Self {
         Self::PoolConfig(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_values() {
+        let cfg = KeystoneConfig::default();
+        assert_eq!(cfg.host, "127.0.0.1");
+        assert_eq!(cfg.port, 5432);
+        assert_eq!(cfg.dbname, "koinon");
+        assert_eq!(cfg.user, "tpt");
+        assert_eq!(cfg.password, "");
+    }
+
+    #[test]
+    fn clone_keystone_config() {
+        let cfg = KeystoneConfig::default();
+        let cfg2 = cfg.clone();
+        assert_eq!(cfg.host, cfg2.host);
+        assert_eq!(cfg.port, cfg2.port);
+    }
+
+    #[test]
+    fn debug_keystone_config() {
+        let cfg = KeystoneConfig::default();
+        let debug_str = format!("{:?}", cfg);
+        assert!(debug_str.contains("KeystoneConfig"));
+        assert!(debug_str.contains("127.0.0.1"));
+    }
+
+    #[test]
+    fn memory_persistence_fund_and_debit() {
+        let mut mem = MemoryPersistence::new();
+        let id = Uuid::new_v4();
+        mem.insert_account(id);
+        mem.fund_account(id, Koin::from_raw(100));
+        assert_eq!(mem.get_balance(&id), Koin::from_raw(100));
+        mem.debit_account(id, Koin::from_raw(40)).unwrap();
+        assert_eq!(mem.get_balance(&id), Koin::from_raw(60));
+    }
+
+    #[test]
+    fn memory_persistence_debit_insufficient_balance() {
+        let mut mem = MemoryPersistence::new();
+        let id = Uuid::new_v4();
+        mem.insert_account(id);
+        mem.fund_account(id, Koin::from_raw(10));
+        let result = mem.debit_account(id, Koin::from_raw(20));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn memory_persistence_nonce_increments() {
+        let mut mem = MemoryPersistence::new();
+        let id = Uuid::new_v4();
+        assert_eq!(mem.get_nonce(&id), 0);
+        assert_eq!(mem.increment_nonce(id), 1);
+        assert_eq!(mem.increment_nonce(id), 2);
     }
 }
