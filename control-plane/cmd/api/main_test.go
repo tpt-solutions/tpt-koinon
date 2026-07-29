@@ -12,14 +12,14 @@ const testAPIKey = "dev-key-12345"
 
 func setupTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	store := NewStore()
+	store := NewStore(testAPIKey)
 
 	wrap := func(h http.HandlerFunc) http.HandlerFunc {
 		return withAPIKey(store, corsMiddleware(withRequestID(h)))
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/health", wrap(handleHealth))
+	mux.HandleFunc("/health", wrap(handleHealth(nil)))
 	mux.HandleFunc("/accounts", wrap(handleAccounts(store)))
 	mux.HandleFunc("/accounts/fund", wrap(handleFundAccount(store)))
 	mux.HandleFunc("/accounts/balance", wrap(handleGetBalance(store)))

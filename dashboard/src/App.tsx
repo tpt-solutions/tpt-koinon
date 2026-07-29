@@ -10,6 +10,7 @@ import ReputationPage from "./pages/Reputation.tsx";
 import KnowledgePage from "./pages/Knowledge.tsx";
 import StatsPage from "./pages/Stats.tsx";
 import FiatPage from "./pages/Fiat.tsx";
+import AnalyticsPage from "./pages/Analytics.tsx";
 
 const links = [
   { to: "/", label: "Stats" },
@@ -22,6 +23,7 @@ const links = [
   { to: "/negotiations", label: "Negotiations" },
   { to: "/reputation", label: "Reputation" },
   { to: "/fiat", label: "Fiat Bridge" },
+  { to: "/analytics", label: "Analytics" },
   { to: "/knowledge", label: "Knowledge" },
 ];
 
@@ -67,6 +69,7 @@ export default function App() {
           <Route path="/negotiations" element={<NegotiationsPage />} />
           <Route path="/reputation" element={<ReputationPage />} />
           <Route path="/fiat" element={<FiatPage />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
         </Routes>
       </main>

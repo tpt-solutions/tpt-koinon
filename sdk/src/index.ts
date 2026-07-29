@@ -114,6 +114,28 @@ export interface FiatTransaction {
   reference: string;
 }
 
+export interface AccountSpend {
+  account_id: string;
+  total_sent: number;
+  total_received: number;
+  tx_count: number;
+  avg_per_tx: number;
+  burn_rate_per_sec: number;
+  anomaly_score: number;
+}
+
+export interface SpendAnalyticsResponse {
+  accounts: AccountSpend[];
+  summary: {
+    total_analyzed: number;
+    total_sent_analyzed: number;
+    total_transactions: number;
+    mean_burn_rate: number;
+    anomaly_threshold: number;
+    high_anomaly_count: number;
+  };
+}
+
 export interface Webhook {
   id: string;
   url: string;
@@ -353,6 +375,12 @@ export class KoinonClient {
 
   async getAccountTransparency(accountId: string): Promise<Transaction[]> {
     return this.getList<Transaction>(`${this.baseUrl}/transparency/accounts/${accountId}/transactions`);
+  }
+
+  // ── Analytics ─────────────────────────────────────────────────
+
+  async getSpendAnalytics(): Promise<SpendAnalyticsResponse> {
+    return this.get<SpendAnalyticsResponse>(`${this.baseUrl}/analytics/spend`);
   }
 
   // ── System Operations ──────────────────────────────────────────

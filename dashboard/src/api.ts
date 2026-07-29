@@ -14,6 +14,8 @@ export type {
   Reputation,
   Stats,
   FiatTransaction,
+  AccountSpend,
+  SpendAnalyticsResponse,
 } from "@tpt-solutions/koinon-sdk";
 
 const API_KEY = (import.meta as any).env?.VITE_API_KEY || "dev-key-12345";

@@ -29,14 +29,20 @@ impl DelegationChain {
         max_spend: Koin,
         categories: Vec<String>,
         expires_at: Option<DateTime<Utc>>,
+        signing_key: Option<&koinon_core::crypto::KeyPair>,
     ) -> Mandate {
+        let mandate_data = format!("{}:{}:{}:{:?}", self.principal_id, agent_id, max_spend.raw(), expires_at);
+        let signature = match signing_key {
+            Some(kp) => kp.sign(mandate_data.as_bytes()),
+            None => vec![],
+        };
         let mandate = Mandate::new(
             self.principal_id,
             agent_id,
             max_spend,
             categories,
             expires_at,
-            vec![],
+            signature,
         );
         self.mandates.push(mandate.clone());
         mandate
@@ -52,6 +58,7 @@ impl DelegationChain {
         sub_budget: Koin,
         categories: Vec<String>,
         expires_at: Option<DateTime<Utc>>,
+        signing_key: Option<&koinon_core::crypto::KeyPair>,
     ) -> Result<Mandate, ChainError> {
         let parent = self
             .mandates
@@ -78,13 +85,19 @@ impl DelegationChain {
             },
         )?;
 
+        let mandate_data = format!("{}:{}:{}:{:?}", parent.agent_id, sub_agent_id, sub_budget.raw(), expires_at);
+        let signature = match signing_key {
+            Some(kp) => kp.sign(mandate_data.as_bytes()),
+            None => vec![],
+        };
+
         let sub_mandate = Mandate::new(
             parent.agent_id,
             sub_agent_id,
             sub_budget,
             categories,
             expires_at,
-            vec![],
+            signature,
         );
         self.mandates.push(sub_mandate.clone());
         Ok(sub_mandate)
@@ -159,7 +172,7 @@ mod tests {
         let agent = Uuid::new_v4();
         let mut chain = DelegationChain::new(principal);
 
-        let m = chain.issue_direct(agent, koin("100.00"), vec![], None);
+        let m = chain.issue_direct(agent, koin("100.00"), vec![], None, None);
         assert!(m.is_valid());
         assert_eq!(m.max_spend, koin("100.00"));
         assert_eq!(m.remaining_budget(), koin("100.00"));
@@ -173,9 +186,9 @@ mod tests {
         let sub = Uuid::new_v4();
         let mut chain = DelegationChain::new(principal);
 
-        let parent = chain.issue_direct(agent, koin("50.00"), vec![], None);
+        let parent = chain.issue_direct(agent, koin("50.00"), vec![], None, None);
         let sub_m = chain
-            .delegate(parent.id, sub, koin("20.00"), vec![], None)
+            .delegate(parent.id, sub, koin("20.00"), vec![], None, None)
             .unwrap();
 
         assert!(sub_m.is_valid());
@@ -190,9 +203,9 @@ mod tests {
         let sub = Uuid::new_v4();
         let mut chain = DelegationChain::new(principal);
 
-        let parent = chain.issue_direct(agent, koin("10.00"), vec![], None);
+        let parent = chain.issue_direct(agent, koin("10.00"), vec![], None, None);
         let err = chain
-            .delegate(parent.id, sub, koin("50.00"), vec![], None)
+            .delegate(parent.id, sub, koin("50.00"), vec![], None, None)
             .unwrap_err();
         assert!(matches!(
             err,
@@ -206,7 +219,7 @@ mod tests {
         let agent = Uuid::new_v4();
         let mut chain = DelegationChain::new(principal);
 
-        chain.issue_direct(agent, koin("100.00"), vec![], None);
+        chain.issue_direct(agent, koin("100.00"), vec![], None, None);
         assert!(chain.mandate_for_agent(agent).is_some());
 
         chain.revoke_agent(agent);

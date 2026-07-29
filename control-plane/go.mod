@@ -4,4 +4,7 @@ go 1.26
 
 require github.com/google/uuid v1.6.0
 
-require golang.org/x/time v0.15.0 // indirect
+require (
+	github.com/lib/pq v1.12.3 // indirect
+	golang.org/x/time v0.15.0 // indirect
+)

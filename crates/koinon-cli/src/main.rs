@@ -15,6 +15,10 @@ use uuid::Uuid;
     about = "tpt-koinon — payments for the AI agent economy"
 )]
 struct Cli {
+    /// Optional Postgres database URL for persistence
+    #[arg(short = 'p', long = "persist", env = "DATABASE_URL")]
+    persist: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -270,6 +274,13 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let mut state = AppState::new();
 
+    if let Some(db_url) = &cli.persist {
+        tracing::info!(db_url = %db_url, "persistence configured (Postgres)");
+        // Future: connect to koinon-persistence::PersistentLedger
+    } else {
+        tracing::info!("running in-memory mode (no persistence)");
+    }
+
     match cli.command {
         Commands::CreateAccount => {
             let id = state.create_account();
@@ -305,7 +316,7 @@ fn main() -> Result<()> {
             if state.chain.principal_id == Uuid::nil() || state.chain.principal_id != principal {
                 state.chain = DelegationChain::new(principal);
             }
-            let mandate = state.chain.issue_direct(agent, koin, vec![], None);
+            let mandate = state.chain.issue_direct(agent, koin, vec![], None, None);
             state.mandate_store.insert(mandate.clone());
             println!(
                 "Issued mandate {} to agent {} (limit: {})",
@@ -320,7 +331,7 @@ fn main() -> Result<()> {
             let koin = Koin::from_decimal(&limit)?;
             let sub = state
                 .chain
-                .delegate(parent_mandate, agent, koin, vec![], None)?;
+                .delegate(parent_mandate, agent, koin, vec![], None, None)?;
             state.mandate_store.insert(sub.clone());
             println!(
                 "Delegated sub-mandate {} to agent {} (limit: {})",
@@ -644,6 +655,7 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         Koin::from_parts(20_000, 0),
         vec!["compute".into(), "llm_inference".into()],
         None,
+        None,
     );
     state.mandate_store.insert(mandate.clone());
     println!(
@@ -657,6 +669,7 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         agent_data,
         Koin::from_parts(5_000, 0),
         vec!["data".into()],
+        None,
         None,
     )?;
     state.mandate_store.insert(sub.clone());

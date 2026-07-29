@@ -9,6 +9,11 @@ services:
       postgres:
         condition: service_healthy
     environment:
+      PORT: "8080"
+      API_KEY: "dev-key-12345"
+      LOG_LEVEL: "info"
+      # DATABASE_URL is used for Postgres persistence; if unset, the API
+      # runs purely in-memory with no persistence layer.
       DATABASE_URL: postgres://koinon:koinon@postgres:5432/koinon?sslmode=disable
     networks:
       - koinon

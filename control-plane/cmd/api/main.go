@@ -10,12 +10,39 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tpt-solutions/tpt-koinon/control-plane/internal/database"
 )
+
+// ── Config ───────────────────────────────────────────────────────────
+
+type Config struct {
+	Port        string
+	DatabaseURL string
+	APIKey      string
+	LogLevel    string
+}
+
+func loadConfig() Config {
+	return Config{
+		Port:        getEnv("PORT", "8080"),
+		DatabaseURL: getEnv("DATABASE_URL", ""),
+		APIKey:      getEnv("API_KEY", "dev-key-12345"),
+		LogLevel:    getEnv("LOG_LEVEL", "info"),
+	}
+}
+
+func getEnv(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
 
 // ── Types (integer nano-Koin, no floats) ───────────────────────────
 
@@ -214,7 +241,7 @@ type Store struct {
 	webhookEvents    []WebhookEvent
 }
 
-func NewStore() *Store {
+func NewStore(apiKey string) *Store {
 	return &Store{
 		accounts:         make(map[string]*Account),
 		mandates:         make(map[string]*Mandate),
@@ -227,7 +254,7 @@ func NewStore() *Store {
 		agentFacts:       make([]AgentFact, 0),
 		ratings:          make(map[string][]int),
 		fiatTransactions: make([]FiatTransaction, 0),
-		apiKeys:          map[string]bool{"dev-key-12345": true},
+		apiKeys:          map[string]bool{apiKey: true},
 		idempotencyCache: make(map[string]*cachedResponse),
 		webhooks:         make(map[string]*Webhook),
 		webhookEvents:    make([]WebhookEvent, 0),
@@ -239,7 +266,18 @@ func NewStore() *Store {
 var logger *slog.Logger
 
 func init() {
-	logger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	level := slog.LevelInfo
+	if l := os.Getenv("LOG_LEVEL"); l != "" {
+		switch strings.ToLower(l) {
+		case "debug":
+			level = slog.LevelDebug
+		case "warn":
+			level = slog.LevelWarn
+		case "error":
+			level = slog.LevelError
+		}
+	}
+	logger = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 }
 
 func jsonError(w http.ResponseWriter, status int, msg string) {
@@ -383,8 +421,17 @@ func requireMethod(r *http.Request, method string) bool {
 
 // ── Health ─────────────────────────────────────────────────────────
 
-func handleHealth(w http.ResponseWriter, r *http.Request) {
-	jsonResponse(w, http.StatusOK, map[string]string{"status": "ok"})
+func handleHealth(db *database.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		dbStatus := "not connected"
+		if db != nil && db.IsConnected() {
+			dbStatus = "connected"
+		}
+		jsonResponse(w, http.StatusOK, map[string]string{
+			"status":   "ok",
+			"database": dbStatus,
+		})
+	}
 }
 
 // ── Account Endpoints ──────────────────────────────────────────────
@@ -1820,6 +1867,126 @@ func handleSimulateTransfer(s *Store) http.HandlerFunc {
 	}
 }
 
+// ── Spend Analytics ─────────────────────────────────────────────────
+
+type AccountSpend struct {
+	AccountID    string  `json:"account_id"`
+	TotalSent    int64   `json:"total_sent"`
+	TotalReceived int64  `json:"total_received"`
+	TxCount      int     `json:"tx_count"`
+	AvgPerTx     float64 `json:"avg_per_tx"`
+	BurnRate     float64 `json:"burn_rate_per_sec"`
+	AnomalyScore float64 `json:"anomaly_score"`
+}
+
+func handleSpendAnalytics(s *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+
+		accountSpends := make(map[string]*AccountSpend)
+		for _, tx := range s.transactions {
+			if tx.Kind == "Deposit" || tx.Kind == "FiatDeposit" {
+				continue
+			}
+			if _, ok := accountSpends[tx.From]; !ok {
+				accountSpends[tx.From] = &AccountSpend{AccountID: tx.From}
+			}
+			if _, ok := accountSpends[tx.To]; !ok {
+				accountSpends[tx.To] = &AccountSpend{AccountID: tx.To}
+			}
+			accountSpends[tx.From].TotalSent += tx.Amount
+			accountSpends[tx.To].TotalReceived += tx.Amount
+			accountSpends[tx.From].TxCount++
+		}
+
+		var allAvgPerTx []float64
+		var allBurnRates []float64
+		var totalSent int64
+		var txCount int
+
+		for _, as := range accountSpends {
+			totalSent += as.TotalSent
+			txCount += as.TxCount
+			if as.TxCount > 0 {
+				as.AvgPerTx = float64(as.TotalSent) / float64(as.TxCount)
+			}
+			if as.TxCount > 0 {
+				as.BurnRate = float64(as.TotalSent) / float64(as.TxCount)
+			}
+			allAvgPerTx = append(allAvgPerTx, as.AvgPerTx)
+			allBurnRates = append(allBurnRates, as.BurnRate)
+		}
+
+		meanAvgPerTx := 0.0
+		meanBurnRate := 0.0
+		n := len(allAvgPerTx)
+		if n > 0 {
+			for _, v := range allAvgPerTx {
+				meanAvgPerTx += v
+			}
+			meanAvgPerTx /= float64(n)
+			for _, v := range allBurnRates {
+				meanBurnRate += v
+			}
+			meanBurnRate /= float64(n)
+		}
+
+		for _, as := range accountSpends {
+			if meanAvgPerTx > 0 {
+				deviation := (as.AvgPerTx - meanAvgPerTx) / meanAvgPerTx
+				if deviation < 0 {
+					deviation = -deviation
+				}
+				as.AnomalyScore = deviation
+			}
+		}
+
+		type scoredAccount struct {
+			account *AccountSpend
+			score   float64
+		}
+		sorted := make([]scoredAccount, 0, len(accountSpends))
+		for _, as := range accountSpends {
+			sorted = append(sorted, scoredAccount{as, as.AnomalyScore})
+		}
+		for i := 0; i < len(sorted); i++ {
+			for j := i + 1; j < len(sorted); j++ {
+				if sorted[j].score > sorted[i].score {
+					sorted[i], sorted[j] = sorted[j], sorted[i]
+				}
+			}
+		}
+
+		results := make([]*AccountSpend, 0, len(sorted))
+		for _, sa := range sorted {
+			results = append(results, sa.account)
+		}
+
+		jsonResponse(w, http.StatusOK, map[string]interface{}{
+			"accounts": results,
+			"summary": map[string]interface{}{
+				"total_analyzed":       len(results),
+				"total_sent_analyzed":  totalSent,
+				"total_transactions":   txCount,
+				"mean_burn_rate":       meanBurnRate,
+				"anomaly_threshold":    2.0,
+				"high_anomaly_count":   countHighAnomaly(results, 2.0),
+			},
+		})
+	}
+}
+
+func countHighAnomaly(accounts []*AccountSpend, threshold float64) int {
+	count := 0
+	for _, a := range accounts {
+		if a.AnomalyScore > threshold {
+			count++
+		}
+	}
+	return count
+}
+
 // ── Transparency API ───────────────────────────────────────────────
 
 func handleMandateSpendHistory(s *Store) http.HandlerFunc {
@@ -1893,7 +2060,18 @@ func handleAccountTransparency(s *Store) http.HandlerFunc {
 // ── Main ───────────────────────────────────────────────────────────
 
 func main() {
-	store := NewStore()
+	cfg := loadConfig()
+
+	db, err := database.Connect(cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	if db != nil {
+		defer db.Close()
+	}
+
+	store := NewStore(cfg.APIKey)
 
 	wrap := func(h http.HandlerFunc) http.HandlerFunc {
 		return withAPIKey(store, corsMiddleware(withRequestID(h)))
@@ -1903,7 +2081,7 @@ func main() {
 	}
 
 	// Health (no auth required - withAPIKey bypasses for /health)
-	http.HandleFunc("/health", wrap(handleHealth))
+	http.HandleFunc("/health", wrap(handleHealth(db)))
 
 	// Account & mandate endpoints
 	http.HandleFunc("/accounts", wrap(handleAccounts(store)))
@@ -1954,13 +2132,27 @@ func main() {
 	http.HandleFunc("/transparency/mandates/spend", wrap(handleMandateSpendHistory(store)))
 	http.HandleFunc("/transparency/accounts/transactions", wrap(handleAccountTransparency(store)))
 
+	// Spend analytics
+	http.HandleFunc("/analytics/spend", wrap(handleSpendAnalytics(store)))
+
 	// System
 	http.HandleFunc("/stats", wrap(handleStats(store)))
 
+	// Startup log
+	{
+		safe := cfg
+		safe.APIKey = "***"
+		safe.DatabaseURL = "***"
+		logger.Info("starting tpt-koinon control-plane", "config", safe)
+	}
+	if cfg.DatabaseURL != "" {
+		logger.Info("postgres persistence is available")
+	}
+
 	// Graceful shutdown
-	srv := &http.Server{Addr: ":8080"}
+	srv := &http.Server{Addr: ":" + cfg.Port}
 	go func() {
-		logger.Info("tpt-koinon control-plane listening on :8080")
+		logger.Info("tpt-koinon control-plane listening", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Error("server error", "error", err)
 			os.Exit(1)
