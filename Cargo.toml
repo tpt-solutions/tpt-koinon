@@ -8,6 +8,7 @@ members = [
     "crates/koinon-negotiation",
     "crates/koinon-persistence",
     "crates/koinon-fiat",
+    "crates/koinon-fiat",
     "crates/koinon-cli",
 ]
 
