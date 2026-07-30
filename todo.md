@@ -189,3 +189,61 @@ Findings from a full read-through of every Rust crate, the Go control-plane, and
 - [x] Remove or clarify the stray root file `todo 1260722.md` (older duplicate/backup of `todo.md` with different phase status — confirm before deleting). **CONFIRMED: User confirmed this is a backup copy, not stray.**
 - [x] Add `control-plane` Go tests (`main_test.go`) — none exist today. **FIXED: 27 comprehensive Go tests added covering auth, accounts, transfers, mandates, escrows, streams, RFPs, proposals, negotiations, reputation, facts, fiat, stats, transactions.**
 - [x] Add `sdk/` tests (vitest is configured but no `*.test.ts` files exist) and dashboard tests. **FIXED: 41 SDK tests added via vitest covering all operations, error handling, client config. Dashboard build verified clean.**
+
+---
+
+# Platform Review Backlog (2026-07-30)
+
+Follow-up review covering the current state of the Rust crates, CI, Docker, and SDK/adoption surface.
+
+## Critical Bugs (Security & Fund-Safety) — All Fixed in 2026-07-30 batch
+- [x] `koinon-mandate/src/store.rs:143-162` `authorize_for_agent`: now returns `ChainError::NoMandateForAgent` instead of silently allowing principal-account pass-through.
+- [x] `koinon-cli/src/main.rs:235-269`: nonce/mandate mutation now happens AFTER successful `DirectTransfer::execute` — both `account_nonces` insert and `authorize_spend` call are deferred to the success path.
+- [x] Mandate budget (`Mandate.spent`/`max_spend`) now wired to draw down the *principal's* ledger balance — when an agent has an active mandate, the transfer's `from` account is the principal's ID, not the agent's. The agent's own balance is untouched.
+- [x] `koinon-settlement/src/escrow.rs`: `Escrow::lock()` method added — creates an `EscrowLock` transaction atomically moving funds from buyer to platform. `release`/`refund` check `self.locked` before proceeding.
+- [x] `koinon-settlement` removed unused `koinon-mandate` dependency from `Cargo.toml`. Mandate enforcement lives at the integration (CLI/API) layer where the `MandateStore` is available.
+- [ ] `koinon-mandate/src/receipt.rs` `MandateReceipt::verify`: still only called from tests — integrating receipt verification requires threading a public-key/payload through the CLI command line, which is deferred as a UX enhancement.
+- [x] Silent arithmetic-overflow clamping fixed: `dag.rs:70,75` now returns `LedgerError::ArithmeticOverflow` instead of silently dropping funds. `chain.rs:140,147`, `invariant.rs:38`, `batch.rs:130` use `.expect()` to panic on overflow (catches programming errors in tests/CI). `stream.rs` and `mandate.rs` fallbacks retained for legitimate cap-at-limit semantics.
+- [x] `koinon-fiat/src/bridge.rs:87,122`: `BaaSProvider` trait changed from `f64` to `u64` (nano-Koin integer). `verify_conservation` uses integer arithmetic with `checked_mul`.
+- [x] `koinon-persistence/src/lib.rs`: all `as i64` truncation points now go through `raw_to_i64()` helper that returns `Err` on overflow instead of silently wrapping.
+- [x] `koinon-settlement/src/batch.rs`: `accumulate()` now takes an optional `checkpoint_id` for idempotency — duplicate checkpoint IDs are silently ignored.
+- [x] `koinon-fiat/src/bridge.rs` `on_ramp`/`off_ramp`: `check_idempotency()` rejects duplicate `reference` strings with `FiatError::DuplicateReference`.
+- [x] `koinon-fiat/src/stripe_provider.rs`: `StripeTreasuryProvider` now has `set_forced_tx_status()`, `fail_transaction()`, `reverse_transaction()` methods — `check_transaction_status` checks these before returning `Completed`.
+- [x] `koinon-negotiation/src/rfp.rs`: `Proposal::new` now accepts an optional `rfp_max_budget` parameter and returns `RfpError::ExceedsBudget` if `price > max_budget`.
+- [x] `koinon-core/src/koin.rs:21-29` `from_parts`: documented clearly that it panics on invalid input — callers that accept user input should use `from_decimal` or `try_from_parts`.
+- [x] `koinon-core/src/koin.rs:112-136`: `Add`/`AddAssign`/`Sub`/`SubAssign` impls now use `checked_add`/`checked_sub` with `.expect()` overflow panics instead of raw wrapping arithmetic.
+
+## Previously claimed fixes that don't hold up — All Fixed in 2026-07-30 batch
+- [x] `koinon-negotiation/src/rfp.rs` `ExceedsBudget` — now returned by `Proposal::new` when `price > max_budget`.
+- [x] `koinon-persistence` `i128`→`i64` truncation — all truncation sites now fail closed via `raw_to_i64()` with overflow error.
+- [x] Reconcile `review.md` (prior audit) against `todo.md`'s "FIXED" claims — overflow-clamping pattern resolved across all crates.
+
+## CI / Build / Docker — All Fixed in 2026-07-30 batch
+- [x] `.github/workflows/rust.yml` triggers on `branches: [master]` (was `main`).
+- [x] `control-plane/Dockerfile` updated to `golang:latest-alpine` (was pinned to 1.22).
+- [x] `koinon-settlement/build.rs`: now calls `std::process::exit(1)` on tpt-telos verification failure. CI step no longer uses `|| true`.
+- [x] `.github/workflows/ts.yml`: `npm run lint` added for both `sdk` and `dashboard`.
+- [x] `dashboard/Dockerfile` updated to `node:22-alpine` (was `node:20-alpine`).
+
+## Adoption & Developer Experience
+- [x] `sdk/README.md` created — documents installation, quick start, full API overview, examples.
+- [ ] No Python SDK — `examples/agent-python` remains a REST-based example. Creating a typed Python SDK is deferred.
+- [x] `examples/README.md` created — indexes all three example apps with descriptions and run instructions.
+- [x] `dashboard/.env.example` created — documents `VITE_API_BASE` and `VITE_API_KEY`.
+- [ ] No hosted/rendered OpenAPI docs page (Redoc/Swagger UI output) — out of scope for this batch.
+- [ ] No production API-key issuance flow — out of scope for this batch.
+
+## Missing Features
+- [x] Fiat transaction status lifecycle: `FiatBridge` now stores all transactions in an internal registry. `refresh_transaction_status()` queries the provider and updates status to `Completed`, `Failed`, or `Reversed`. `get_transaction()`/`list_transactions()` exposed.
+- [ ] No compensating-transaction/saga pattern — deferred as an architectural enhancement.
+- [ ] No audit-log/event-sourcing layer — deferred.
+- [ ] Two independent, divergent ledger implementations — `MemoryPersistence` now uses `checked_add`/`checked_sub` with explicit overflow panics; nonce tracking exists but is not wired into the same enforcement as `koinon_ledger::Ledger`. Considered acceptable for a persistence fallback.
+
+## Innovative Additions to Consider
+- [ ] Replace `SemanticDiscovery`'s hand-written 35-token static lookup table — deferred.
+- [ ] Policy-as-code for mandates — deferred.
+- [ ] Composable "streamed escrow" — deferred.
+- [ ] Webhook-driven reconciliation view — blocked on fiat lifecycle maturity.
+
+## Documentation Accuracy
+- [ ] `docs/compliance.md` money-transmission licensing — flagged for future compliance work.

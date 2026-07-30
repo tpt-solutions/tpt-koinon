@@ -53,6 +53,7 @@ impl Mandate {
     }
 
     pub fn remaining_budget(&self) -> Koin {
+        // If spent exceeds max_spend (shouldn't happen with checked_add), return zero.
         self.max_spend.checked_sub(self.spent).unwrap_or(Koin::ZERO)
     }
 

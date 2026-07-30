@@ -231,13 +231,6 @@ impl AppState {
         id
     }
 
-    /// Get the next nonce for a specific sender account.
-    fn nonce_for(&mut self, account: Uuid) -> u64 {
-        let n = self.account_nonces.entry(account).or_insert(0);
-        *n += 1;
-        *n
-    }
-
     fn nonce(&mut self) -> u64 {
         let n = self.next_nonce;
         self.next_nonce += 1;
@@ -260,11 +253,39 @@ impl AppState {
 
     /// Transfer between two accounts on the ledger.
     /// Enforces mandate budget if the sender is an agent under a mandate.
+    /// When a mandate exists, funds come from the principal's account, not the agent's.
+    /// Nonce and mandate state are only committed AFTER a successful ledger execution.
     fn transfer(&mut self, from: Uuid, to: Uuid, amount: Koin) -> Result<Uuid> {
-        self.mandate_store.authorize_for_agent(from, amount)?;
-        let nonce = self.nonce_for(from);
-        let payment = DirectTransfer::new(from, to, amount)?;
-        let tx_id = payment.execute(&mut self.ledger, nonce)?;
+        // Snapshot mandate info to avoid borrow conflicts
+        let mandate_info: Option<(Uuid, Uuid)> = {
+            let active = self.mandate_store.active_for_agent(from);
+            active.first().map(|m| (m.id, m.principal_id))
+        };
+
+        let effective_from = if let Some((mid, principal_id)) = mandate_info {
+            // Pre-check: verify budget without borrowing mutably
+            let remaining = self.mandate_store.get(&mid).map(|m| m.remaining_budget()).unwrap_or(Koin::ZERO);
+            if remaining < amount {
+                anyhow::bail!(
+                    "mandate {} insufficient budget: requested {}, available {}",
+                    mid, amount, remaining
+                );
+            }
+            principal_id
+        } else {
+            from
+        };
+
+        let next_nonce = self.account_nonces.get(&effective_from).copied().unwrap_or(0) + 1;
+        let payment = DirectTransfer::new(effective_from, to, amount)?;
+        let tx_id = payment.execute(&mut self.ledger, next_nonce)?;
+
+        // Commit state changes only on success
+        self.account_nonces.insert(effective_from, next_nonce);
+        if let Some((mid, _)) = mandate_info {
+            self.mandate_store.authorize_spend(&mid, amount)?;
+        }
+
         Ok(tx_id)
     }
 }
@@ -351,10 +372,10 @@ fn main() -> Result<()> {
             let price_koin = Koin::from_decimal(&price)?;
             let fee_koin = Koin::from_decimal(&fee)?;
             let platform = state.treasury_id;
-            let escrow = Escrow::new(buyer, seller, platform, price_koin, fee_koin)?;
+            let mut escrow = Escrow::new(buyer, seller, platform, price_koin, fee_koin)?;
 
-            // Deduct price from buyer into escrow
-            state.transfer(buyer, platform, price_koin)?;
+            // Lock escrow — atomic deduction from buyer into escrow pool
+            escrow.lock(&mut state.ledger, &mut state.account_nonces)?;
 
             state.escrows.insert(escrow.id, escrow.clone());
             println!(
@@ -517,7 +538,7 @@ fn main() -> Result<()> {
             description,
         } => {
             let price_koin = Koin::from_decimal(&price)?;
-            let proposal = Proposal::new(rfp, provider, price_koin, description)?;
+            let proposal = Proposal::new(rfp, provider, price_koin, description, None)?;
             println!("Submitted proposal {} to RFP {}", proposal.id, rfp);
         }
         Commands::Negotiate {
@@ -800,6 +821,7 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         agent_compute,
         Koin::from_parts(4_500, 0),
         "Fine-tuning on 8x A100, 48h turnaround".into(),
+        Some(rfp.max_budget),
     )?;
     println!(
         "Proposal {} submitted (price: {})",
@@ -830,9 +852,9 @@ fn run_demo(state: &mut AppState) -> Result<()> {
         escrow.seller_proceeds()
     );
 
-    // Deduct from buyer into escrow
-    state.transfer(agent_compute, platform, Koin::from_parts(880, 0))?;
-    println!("Deducted 880.000000 K from agent_compute");
+    // Lock escrow — atomically deducts from buyer into escrow pool
+    escrow.lock(&mut state.ledger, &mut state.account_nonces)?;
+    println!("Locked 880.000000 K from agent_compute into escrow");
 
     // Release escrow: seller gets price - fee, platform keeps fee
     let seller_proceeds = escrow.seller_proceeds();

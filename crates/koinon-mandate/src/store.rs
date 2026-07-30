@@ -158,8 +158,7 @@ impl MandateStore {
                 }
             }
         }
-        // No mandate found — principal account, allow freely
-        Ok(())
+        Err(crate::chain::ChainError::NoMandateForAgent(agent_id))
     }
 
     /// Revoke a mandate and cascade to all sub-agents delegated from it.
@@ -197,6 +196,23 @@ impl MandateStore {
     /// Whether the store is empty.
     pub fn is_empty(&self) -> bool {
         self.mandates.is_empty()
+    }
+
+    /// Sync the store's mandate statuses from a `DelegationChain`.
+    /// Copies revocation and status changes from the chain into the store.
+    pub fn sync_from_chain(&mut self, chain: &crate::chain::DelegationChain) {
+        for cm in &chain.mandates {
+            if let Some(sm) = self.mandates.get_mut(&cm.id) {
+                if sm.status != cm.status {
+                    sm.status = cm.status.clone();
+                }
+            }
+        }
+    }
+
+    /// Export all mandates as a flat vector (for syncing into a DelegationChain).
+    pub fn all_mandates(&self) -> Vec<&Mandate> {
+        self.mandates.values().collect()
     }
 }
 

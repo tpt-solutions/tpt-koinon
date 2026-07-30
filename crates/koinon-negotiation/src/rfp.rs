@@ -81,6 +81,7 @@ pub struct Proposal {
     pub rfp_id: Uuid,
     pub provider_id: Uuid,
     pub price: Koin,
+    pub rfp_max_budget: Option<Koin>,
     pub description: String,
     pub status: ProposalStatus,
     pub created_at: DateTime<Utc>,
@@ -95,15 +96,27 @@ pub enum ProposalStatus {
 }
 
 impl Proposal {
-    pub fn new(rfp_id: Uuid, provider_id: Uuid, price: Koin, description: String) -> Result<Self, RfpError> {
+    pub fn new(
+        rfp_id: Uuid,
+        provider_id: Uuid,
+        price: Koin,
+        description: String,
+        rfp_max_budget: Option<Koin>,
+    ) -> Result<Self, RfpError> {
         if price <= Koin::ZERO {
             return Err(RfpError::InvalidAmount("proposal price must be positive".into()));
+        }
+        if let Some(max_budget) = rfp_max_budget {
+            if price > max_budget {
+                return Err(RfpError::ExceedsBudget);
+            }
         }
         Ok(Self {
             id: Uuid::new_v4(),
             rfp_id,
             provider_id,
             price,
+            rfp_max_budget,
             description,
             status: ProposalStatus::Submitted,
             created_at: Utc::now(),
@@ -196,11 +209,38 @@ mod tests {
             Uuid::new_v4(),
             koin("8.50"),
             "I can provide 1M tokens".into(),
+            Some(koin("10.00")),
         )
         .unwrap();
         assert_eq!(proposal.status, ProposalStatus::Submitted);
 
         proposal.accept().unwrap();
         assert_eq!(proposal.status, ProposalStatus::Accepted);
+    }
+
+    #[test]
+    fn proposal_exceeds_budget_fails() {
+        let rfp_id = Uuid::new_v4();
+        let result = Proposal::new(
+            rfp_id,
+            Uuid::new_v4(),
+            koin("15.00"),
+            "Over budget".into(),
+            Some(koin("10.00")),
+        );
+        assert!(matches!(result, Err(RfpError::ExceedsBudget)));
+    }
+
+    #[test]
+    fn proposal_no_budget_check_passes() {
+        let rfp_id = Uuid::new_v4();
+        let result = Proposal::new(
+            rfp_id,
+            Uuid::new_v4(),
+            koin("15.00"),
+            "No budget limit".into(),
+            None,
+        );
+        assert!(result.is_ok());
     }
 }

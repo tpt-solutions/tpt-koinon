@@ -34,17 +34,19 @@ pub trait BaaSProvider: Send + Sync {
     async fn health_check(&self) -> Result<(), ProviderError>;
 
     /// Initiate a fiat deposit (on-ramp). Returns a provider-side reference ID.
+    /// `amount_nano` is in nano-Koin units (integer, never float).
     async fn initiate_deposit(
         &self,
-        amount: f64,
+        amount_nano: u64,
         currency: &str,
         reference: &str,
     ) -> Result<String, ProviderError>;
 
     /// Initiate a fiat withdrawal (off-ramp). Returns a provider-side reference ID.
+    /// `amount_nano` is in nano-Koin units (integer, never float).
     async fn initiate_withdrawal(
         &self,
-        amount: f64,
+        amount_nano: u64,
         currency: &str,
         reference: &str,
     ) -> Result<String, ProviderError>;
@@ -55,8 +57,8 @@ pub trait BaaSProvider: Send + Sync {
         provider_reference: &str,
     ) -> Result<TransactionStatus, ProviderError>;
 
-    /// Get the fiat balance held at the provider.
-    async fn get_fiat_balance(&self, currency: &str) -> Result<f64, ProviderError>;
+    /// Get the fiat balance held at the provider, in nano-units (integer, never float).
+    async fn get_fiat_balance_nano(&self, currency: &str) -> Result<u64, ProviderError>;
 }
 
 /// Status of a transaction at the external provider.

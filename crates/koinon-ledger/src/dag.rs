@@ -65,14 +65,24 @@ impl Ledger {
             }
 
             self.nonces.insert(tx.from_account, tx.nonce);
-            // Update sender balance in cache.
+            // Update sender balance in cache (checked_sub preserves invariant).
             let sender_balance = self.balances.entry(tx.from_account).or_insert(Koin::ZERO);
-            *sender_balance = sender_balance.checked_sub(tx.amount).unwrap_or(Koin::ZERO);
+            *sender_balance = sender_balance.checked_sub(tx.amount).ok_or_else(|| {
+                LedgerError::ArithmeticOverflow(format!(
+                    "sender {} balance underflow subtracting {}",
+                    tx.from_account, tx.amount
+                ))
+            })?;
         }
 
-        // Credit receiver in balance cache.
+        // Credit receiver in balance cache (checked_add preserves invariant).
         let receiver_balance = self.balances.entry(tx.to_account).or_insert(Koin::ZERO);
-        *receiver_balance = receiver_balance.checked_add(tx.amount).unwrap_or(*receiver_balance);
+        *receiver_balance = receiver_balance.checked_add(tx.amount).ok_or_else(|| {
+            LedgerError::ArithmeticOverflow(format!(
+                "receiver {} balance overflow adding {}",
+                tx.to_account, tx.amount
+            ))
+        })?;
 
         let id = tx.id;
         self.transactions.insert(id, tx);
@@ -129,6 +139,9 @@ pub enum LedgerError {
         available: Koin,
         requested: Koin,
     },
+
+    #[error("arithmetic overflow: {0}")]
+    ArithmeticOverflow(String),
 }
 
 #[cfg(test)]

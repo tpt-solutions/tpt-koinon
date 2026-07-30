@@ -64,8 +64,9 @@ fn main() {
                         }
                         Ok(out) => {
                             let stderr = String::from_utf8_lossy(&out.stderr);
-                            println!("cargo:warning=  ✗ {} FAILED", path.file_name().unwrap().to_string_lossy());
-                            println!("cargo:warning=    {}", stderr.lines().next().unwrap_or("unknown error"));
+                            eprintln!("  ✗ {} FAILED", path.file_name().unwrap().to_string_lossy());
+                            eprintln!("    {}", stderr.lines().next().unwrap_or("unknown error"));
+                            std::process::exit(1);
                         }
                         Err(e) => {
                             println!("cargo:warning=  ! {} error: {}", path.file_name().unwrap().to_string_lossy(), e);

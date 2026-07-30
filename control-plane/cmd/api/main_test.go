@@ -14,8 +14,9 @@ func setupTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	store := NewStore(testAPIKey)
 
+	corsMw := corsMiddleware("*")
 	wrap := func(h http.HandlerFunc) http.HandlerFunc {
-		return withAPIKey(store, corsMiddleware(withRequestID(h)))
+		return withAPIKey(store, corsMw(withRequestID(h)))
 	}
 
 	mux := http.NewServeMux()

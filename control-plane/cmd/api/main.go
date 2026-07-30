@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,23 +18,32 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tpt-solutions/tpt-koinon/control-plane/internal/database"
+	"golang.org/x/time/rate"
 )
 
-// ── Config ───────────────────────────────────────────────────────────
+	// ── Config ───────────────────────────────────────────────────────────
 
 type Config struct {
 	Port        string
 	DatabaseURL string
 	APIKey      string
 	LogLevel    string
+	CORSOrigin  string
 }
 
 func loadConfig() Config {
+	apiKey := os.Getenv("API_KEY")
+	if apiKey == "" {
+		// In development, a default key is provided for convenience.
+		// In production, API_KEY must be set explicitly.
+		apiKey = "dev-key-12345"
+	}
 	return Config{
 		Port:        getEnv("PORT", "8080"),
 		DatabaseURL: getEnv("DATABASE_URL", ""),
-		APIKey:      getEnv("API_KEY", "dev-key-12345"),
+		APIKey:      apiKey,
 		LogLevel:    getEnv("LOG_LEVEL", "info"),
+		CORSOrigin:  getEnv("CORS_ORIGIN", "http://localhost:3000"),
 	}
 }
 
@@ -239,6 +249,7 @@ type Store struct {
 	rateLimiters     sync.Map
 	webhooks         map[string]*Webhook
 	webhookEvents    []WebhookEvent
+	rateLimitRPS     int
 }
 
 func NewStore(apiKey string) *Store {
@@ -258,12 +269,24 @@ func NewStore(apiKey string) *Store {
 		idempotencyCache: make(map[string]*cachedResponse),
 		webhooks:         make(map[string]*Webhook),
 		webhookEvents:    make([]WebhookEvent, 0),
+		rateLimitRPS:     100,
 	}
+}
+
+func (s *Store) getRateLimiter(ip string) *rate.Limiter {
+	limiter, _ := s.rateLimiters.LoadOrStore(ip, rate.NewLimiter(rate.Limit(s.rateLimitRPS), s.rateLimitRPS))
+	return limiter.(*rate.Limiter)
 }
 
 // ── Helpers ────────────────────────────────────────────────────────
 
 var logger *slog.Logger
+
+var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9 _.\-/@:+=()\[\]{}|,;!?&%$#*~']`)
+
+func sanitize(s string) string {
+	return strings.TrimSpace(nonAlphanumeric.ReplaceAllString(s, ""))
+}
 
 func init() {
 	level := slog.LevelInfo
@@ -338,16 +361,25 @@ func paginateSlice[T any](data []T, total, limit, offset int) []T {
 
 // ── Middleware ──────────────────────────────────────────────────────
 
-func corsMiddleware(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Idempotency-Key")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
+func corsMiddleware(allowedOrigin string) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			origin := allowedOrigin
+			if origin == "*" {
+				origin = r.Header.Get("Origin")
+				if origin == "" {
+					origin = "*"
+				}
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-API-Key, Idempotency-Key")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			next(w, r)
 		}
-		next(w, r)
 	}
 }
 
@@ -419,6 +451,76 @@ func requireMethod(r *http.Request, method string) bool {
 	return r.Method == method
 }
 
+func rateLimitMiddleware(s *Store) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			ip := r.RemoteAddr
+			if idx := strings.LastIndex(ip, ":"); idx >= 0 {
+				ip = ip[:idx]
+			}
+			limiter := s.getRateLimiter(ip)
+			if !limiter.Allow() {
+				jsonError(w, http.StatusTooManyRequests, "rate limit exceeded")
+				return
+			}
+			next(w, r)
+		}
+	}
+}
+
+func handleAddAPIKey(s *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(r, http.MethodPost) {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req struct {
+			Key string `json:"key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+		if req.Key == "" {
+			jsonError(w, http.StatusBadRequest, "key is required")
+			return
+		}
+		key := sanitize(req.Key)
+		if key == "" {
+			jsonError(w, http.StatusBadRequest, "key is required")
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.apiKeys[key] = true
+		logger.Info("API key added")
+		jsonResponse(w, http.StatusCreated, map[string]string{"status": "added"})
+	}
+}
+
+func handleRevokeAPIKey(s *Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(r, http.MethodPost) {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		key := r.URL.Query().Get("key")
+		if key == "" {
+			jsonError(w, http.StatusBadRequest, "key query param required")
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, ok := s.apiKeys[key]; !ok {
+			jsonError(w, http.StatusNotFound, "key not found")
+			return
+		}
+		delete(s.apiKeys, key)
+		logger.Info("API key revoked")
+		jsonResponse(w, http.StatusOK, map[string]string{"status": "revoked"})
+	}
+}
+
 // ── Health ─────────────────────────────────────────────────────────
 
 func handleHealth(db *database.DB) http.HandlerFunc {
@@ -482,7 +584,7 @@ func handleFundAccount(s *Store) http.HandlerFunc {
 			From:   "00000000-0000-0000-0000-000000000000",
 			To:     req.AccountID,
 			Amount: req.Amount,
-			Nonce:  nextTxNonce(s),
+			Nonce:  nextNonce(acct),
 		}
 		s.transactions = append(s.transactions, tx)
 		jsonResponse(w, http.StatusOK, acct)
@@ -677,16 +779,19 @@ func handleCreateEscrow(s *Store) http.HandlerFunc {
 			return
 		}
 
-		platform := uuid.New().String()
-		s.accounts[platform] = &Account{ID: platform, Balance: 0}
+		platformID := "treasury"
+		if _, ok := s.accounts[platformID]; !ok {
+			s.accounts[platformID] = &Account{ID: platformID, Balance: 0}
+		}
+		platform := s.accounts[platformID]
 		buyer.Balance -= req.Price
-		s.accounts[platform].Balance += req.Price
+		platform.Balance += req.Price
 
 		tx := Transaction{
 			ID:     uuid.New().String(),
 			Kind:   "EscrowLock",
 			From:   req.Buyer,
-			To:     platform,
+			To:     platformID,
 			Amount: req.Price,
 			Nonce:  nextNonce(buyer),
 		}
@@ -696,7 +801,7 @@ func handleCreateEscrow(s *Store) http.HandlerFunc {
 			ID:       uuid.New().String(),
 			Buyer:    req.Buyer,
 			Seller:   req.Seller,
-			Platform: platform,
+			Platform: platformID,
 			Price:    req.Price,
 			Fee:      req.Fee,
 			State:    "Pending",
@@ -734,16 +839,14 @@ func handleReleaseEscrow(s *Store) http.HandlerFunc {
 		if seller, ok := s.accounts[esc.Seller]; ok {
 			seller.Balance += sellerProceeds
 		}
-		if plat, ok := s.accounts[esc.Platform]; ok {
-			plat.Balance += esc.Fee
-		}
+		platform.Balance += esc.Fee
 		tx := Transaction{
 			ID:     uuid.New().String(),
 			Kind:   "EscrowRelease",
 			From:   esc.Platform,
 			To:     esc.Seller,
 			Amount: sellerProceeds,
-			Nonce:  nextTxNonce(s),
+			Nonce:  nextNonce(platform),
 		}
 		s.transactions = append(s.transactions, tx)
 		esc.State = "Released"
@@ -793,7 +896,7 @@ func handleRefundEscrow(s *Store) http.HandlerFunc {
 			From:   esc.Platform,
 			To:     esc.Buyer,
 			Amount: esc.Price,
-			Nonce:  nextTxNonce(s),
+			Nonce:  nextNonce(platform),
 		}
 		s.transactions = append(s.transactions, tx)
 		esc.State = "Refunded"
@@ -954,8 +1057,8 @@ func handleCreateRFP(s *Store) http.HandlerFunc {
 		rfp := &RFP{
 			ID:          uuid.New().String(),
 			Requester:   req.Requester,
-			Description: req.Description,
-			Category:    req.Category,
+			Description: sanitize(req.Description),
+			Category:    sanitize(req.Category),
 			MaxBudget:   req.MaxBudget,
 			Status:      "Open",
 			Deadline:    time.Now().Add(24 * time.Hour),
@@ -1001,7 +1104,7 @@ func handleSubmitProposal(s *Store) http.HandlerFunc {
 			RFPID:    req.RFPID,
 			Provider: req.Provider,
 			Price:    req.Price,
-			Desc:     req.Desc,
+			Desc:     sanitize(req.Desc),
 			Status:   "Submitted",
 		}
 		s.proposals[proposal.ID] = proposal
@@ -1112,7 +1215,7 @@ func handleCreateNegotiation(s *Store) http.HandlerFunc {
 			ID:      uuid.New().String(),
 			Buyer:   req.Buyer,
 			Seller:  req.Seller,
-			Service: req.Service,
+			Service: sanitize(req.Service),
 		}
 		s.negotiations[neg.ID] = neg
 		jsonResponse(w, http.StatusCreated, neg)
@@ -1229,9 +1332,9 @@ func handleAssertFact(s *Store) http.HandlerFunc {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		fact := AgentFact{
-			Subject:    req.Subject,
-			Predicate:  req.Predicate,
-			Object:     req.Object,
+			Subject:    sanitize(req.Subject),
+			Predicate:  sanitize(req.Predicate),
+			Object:     sanitize(req.Object),
 			Confidence: req.Confidence,
 		}
 		s.agentFacts = append(s.agentFacts, fact)
@@ -1298,6 +1401,7 @@ func handleFiatOnRamp(s *Store) http.HandlerFunc {
 			jsonError(w, http.StatusNotFound, "account not found")
 			return
 		}
+		ref := sanitize(req.Reference)
 		acct.Balance += req.Amount
 		ft := FiatTransaction{
 			ID:        uuid.New().String(),
@@ -1306,7 +1410,7 @@ func handleFiatOnRamp(s *Store) http.HandlerFunc {
 			Amount:    req.Amount,
 			Status:    "completed",
 			CreatedAt: time.Now(),
-			Reference: req.Reference,
+			Reference: ref,
 		}
 		s.fiatTransactions = append(s.fiatTransactions, ft)
 		tx := Transaction{
@@ -1315,7 +1419,7 @@ func handleFiatOnRamp(s *Store) http.HandlerFunc {
 			From:   "00000000-0000-0000-0000-000000000000",
 			To:     req.AccountID,
 			Amount: req.Amount,
-			Nonce:  nextTxNonce(s),
+			Nonce:  nextNonce(acct),
 		}
 		s.transactions = append(s.transactions, tx)
 		jsonResponse(w, http.StatusOK, ft)
@@ -1352,6 +1456,7 @@ func handleFiatOffRamp(s *Store) http.HandlerFunc {
 			jsonError(w, http.StatusBadRequest, "insufficient balance")
 			return
 		}
+		ref := sanitize(req.Reference)
 		acct.Balance -= req.Amount
 		ft := FiatTransaction{
 			ID:        uuid.New().String(),
@@ -1360,7 +1465,7 @@ func handleFiatOffRamp(s *Store) http.HandlerFunc {
 			Amount:    req.Amount,
 			Status:    "completed",
 			CreatedAt: time.Now(),
-			Reference: req.Reference,
+			Reference: ref,
 		}
 		s.fiatTransactions = append(s.fiatTransactions, ft)
 		tx := Transaction{
@@ -1727,7 +1832,7 @@ func handleCreateWebhook(s *Store) http.HandlerFunc {
 		defer s.mu.Unlock()
 		wh := &Webhook{
 			ID:        uuid.New().String(),
-			URL:       req.URL,
+			URL:       sanitize(req.URL),
 			Events:    req.Events,
 			Secret:    uuid.New().String(),
 			Active:    true,
@@ -2073,8 +2178,10 @@ func main() {
 
 	store := NewStore(cfg.APIKey)
 
+	corsMw := corsMiddleware(cfg.CORSOrigin)
+	rateMw := rateLimitMiddleware(store)
 	wrap := func(h http.HandlerFunc) http.HandlerFunc {
-		return withAPIKey(store, corsMiddleware(withRequestID(h)))
+		return withAPIKey(store, corsMw(rateMw(withRequestID(h))))
 	}
 	idempotent := func(h http.HandlerFunc) http.HandlerFunc {
 		return wrap(withIdempotency(store, h))
@@ -2137,6 +2244,10 @@ func main() {
 
 	// System
 	http.HandleFunc("/stats", wrap(handleStats(store)))
+
+	// Admin endpoints (API key management)
+	http.HandleFunc("/admin/api-keys", wrap(handleAddAPIKey(store)))
+	http.HandleFunc("/admin/api-keys/revoke", wrap(handleRevokeAPIKey(store)))
 
 	// Startup log
 	{

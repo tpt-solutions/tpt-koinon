@@ -2,6 +2,7 @@ use chrono::{DateTime, Utc};
 use koinon_core::koin::Koin;
 use koinon_core::transaction::{Transaction, TransactionKind};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use uuid::Uuid;
 
 /// Accumulates several micropayment checkpoints into a single ledger write.
@@ -9,10 +10,15 @@ use uuid::Uuid;
 /// Instead of writing N transactions for N stream checkpoints, the batcher
 /// aggregates all pending amounts by (payer, payee) pair and produces a
 /// single net transaction per pair.
+///
+/// Idempotency: each checkpoint is identified by a unique `checkpoint_id`
+/// (e.g. stream_id + checkpoint sequence number). Duplicate IDs are ignored.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct BatchSettlement {
     /// Pending net amounts indexed by (payer, payee).
     pending: Vec<BatchEntry>,
+    /// Set of processed checkpoint IDs for idempotency.
+    processed_checkpoints: HashSet<String>,
 }
 
 /// A single pending batch entry: net amount owed from payer to payee.
@@ -41,6 +47,7 @@ impl BatchSettlement {
     pub fn new() -> Self {
         Self {
             pending: Vec::new(),
+            processed_checkpoints: HashSet::new(),
         }
     }
 
@@ -49,20 +56,38 @@ impl BatchSettlement {
     /// Instead of executing a ledger transaction immediately, we accumulate
     /// the amount. Multiple checkpoints between the same payer/payee are
     /// merged into a single entry.
-    pub fn accumulate(&mut self, payer_id: Uuid, payee_id: Uuid, amount: Koin) {
+    ///
+    /// Returns `false` if the checkpoint_id was already processed (idempotent).
+    /// Pass `None` for checkpoint_id to skip idempotency checking.
+    pub fn accumulate(
+        &mut self,
+        payer_id: Uuid,
+        payee_id: Uuid,
+        amount: Koin,
+        checkpoint_id: Option<&str>,
+    ) -> bool {
         if amount.is_zero() || amount.is_negative() {
-            return;
+            return false;
         }
+
+        // Idempotency check: skip if this checkpoint was already processed
+        if let Some(cpid) = checkpoint_id {
+            if !self.processed_checkpoints.insert(cpid.to_string()) {
+                return false;
+            }
+        }
+
         for entry in &mut self.pending {
             if entry.payer_id == payer_id && entry.payee_id == payee_id {
                 if let Some(sum) = entry.total_amount.checked_add(amount) {
                     entry.total_amount = sum;
                 }
                 entry.checkpoint_count += 1;
-                return;
+                return true;
             }
         }
         self.pending.push(BatchEntry::new(payer_id, payee_id, amount));
+        true
     }
 
     /// Settle all accumulated batch entries, producing net transactions.
@@ -127,7 +152,10 @@ impl BatchSettlement {
     pub fn total_pending(&self) -> Koin {
         self.pending
             .iter()
-            .fold(Koin::ZERO, |acc, e| acc.checked_add(e.total_amount).unwrap_or(acc))
+            .fold(Koin::ZERO, |acc, e| {
+                acc.checked_add(e.total_amount)
+                    .expect("Koin overflow in batch total_pending")
+            })
     }
 
     /// Clear all pending entries without settling.
@@ -150,9 +178,9 @@ mod tests {
         let payer = Uuid::new_v4();
         let payee = Uuid::new_v4();
 
-        batch.accumulate(payer, payee, koin("0.001000"));
-        batch.accumulate(payer, payee, koin("0.002000"));
-        batch.accumulate(payer, payee, koin("0.003000"));
+        batch.accumulate(payer, payee, koin("0.001000"), None);
+        batch.accumulate(payer, payee, koin("0.002000"), None);
+        batch.accumulate(payer, payee, koin("0.003000"), None);
 
         assert_eq!(batch.pending_count(), 1);
         assert_eq!(batch.total_pending(), koin("0.006000"));
@@ -172,8 +200,8 @@ mod tests {
         let b = Uuid::new_v4();
         let c = Uuid::new_v4();
 
-        batch.accumulate(a, b, koin("0.001000"));
-        batch.accumulate(a, c, koin("0.002000"));
+        batch.accumulate(a, b, koin("0.001000"), None);
+        batch.accumulate(a, c, koin("0.002000"), None);
 
         assert_eq!(batch.pending_count(), 2);
 
@@ -187,15 +215,15 @@ mod tests {
         let payer = Uuid::new_v4();
         let payee = Uuid::new_v4();
 
-        batch.accumulate(payer, payee, koin("0.000100"));
-        batch.accumulate(payer, payee, koin("0.000200"));
+        batch.accumulate(payer, payee, koin("0.000100"), None);
+        batch.accumulate(payer, payee, koin("0.000200"), None);
         // Below minimum of 0.001 — should stay pending
         let txs = batch.settle_minimum(koin("0.001000"), 0);
         assert_eq!(txs.len(), 0);
         assert_eq!(batch.pending_count(), 1);
 
         // Add more to reach threshold
-        batch.accumulate(payer, payee, koin("0.000800"));
+        batch.accumulate(payer, payee, koin("0.000800"), None);
         let txs = batch.settle_minimum(koin("0.001000"), 0);
         assert_eq!(txs.len(), 1);
         assert_eq!(txs[0].amount, koin("0.001100"));
@@ -208,8 +236,27 @@ mod tests {
         let payer = Uuid::new_v4();
         let payee = Uuid::new_v4();
 
-        batch.accumulate(payer, payee, Koin::ZERO);
+        batch.accumulate(payer, payee, Koin::ZERO, None);
         assert_eq!(batch.pending_count(), 0);
+    }
+
+    #[test]
+    fn idempotent_accumulate() {
+        let mut batch = BatchSettlement::new();
+        let payer = Uuid::new_v4();
+        let payee = Uuid::new_v4();
+
+        // First call with checkpoint_id should succeed
+        assert!(batch.accumulate(payer, payee, koin("0.001000"), Some("cp1")));
+        assert_eq!(batch.pending_count(), 1);
+
+        // Duplicate checkpoint_id should be ignored
+        assert!(!batch.accumulate(payer, payee, koin("1.000000"), Some("cp1")));
+        assert_eq!(batch.pending_count(), 1);
+
+        // Different checkpoint_id should accumulate
+        assert!(batch.accumulate(payer, payee, koin("0.002000"), Some("cp2")));
+        assert_eq!(batch.total_pending(), koin("0.003000"));
     }
 
     #[test]
@@ -218,7 +265,7 @@ mod tests {
         let payer = Uuid::new_v4();
         let payee = Uuid::new_v4();
 
-        batch.accumulate(payer, payee, koin("0.005000"));
+        batch.accumulate(payer, payee, koin("0.005000"), None);
         assert_eq!(batch.pending_count(), 1);
 
         batch.clear();

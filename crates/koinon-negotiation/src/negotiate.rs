@@ -103,7 +103,7 @@ impl NegotiationRound {
                 sell.price.raw() - buy.price.raw()
             };
             let avg = (buy.price.raw() + sell.price.raw()) / 2;
-            if avg > 0 && (diff * 100 / avg as i128) <= 5 {
+            if avg > 0 && ((diff * 100 + avg / 2) / avg) <= 5 {
                 self.outcome = Some(NegotiationOutcome::Agreed);
             }
         }

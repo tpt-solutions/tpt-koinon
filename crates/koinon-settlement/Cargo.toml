@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 koinon-core = { path = "../koinon-core" }
 koinon-ledger = { path = "../koinon-ledger" }
-koinon-mandate = { path = "../koinon-mandate" }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true

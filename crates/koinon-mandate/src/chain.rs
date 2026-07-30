@@ -137,14 +137,32 @@ impl DelegationChain {
         self.mandates
             .iter()
             .filter(|m| m.is_valid())
-            .fold(Koin::ZERO, |acc, m| acc.checked_add(m.max_spend).unwrap_or(acc))
+            .fold(Koin::ZERO, |acc, m| {
+                acc.checked_add(m.max_spend)
+                    .expect("Koin overflow in total_allocated")
+            })
     }
 
     /// Total amount spent across all mandates.
     pub fn total_spent(&self) -> Koin {
         self.mandates
             .iter()
-            .fold(Koin::ZERO, |acc, m| acc.checked_add(m.spent).unwrap_or(acc))
+            .fold(Koin::ZERO, |acc, m| {
+                acc.checked_add(m.spent)
+                    .expect("Koin overflow in total_spent")
+            })
+    }
+
+    /// Sync the chain's mandate statuses from a `MandateStore`.
+    /// Copies revocation and status changes from the store into the chain.
+    pub fn sync_from_store(&mut self, store: &super::store::MandateStore) {
+        for cm in &mut self.mandates {
+            if let Some(sm) = store.get(&cm.id) {
+                if cm.status != sm.status {
+                    cm.status = sm.status.clone();
+                }
+            }
+        }
     }
 }
 
@@ -156,6 +174,8 @@ pub enum ChainError {
     ParentNotActive(MandateId),
     #[error("insufficient delegation budget: requested {requested}, available {available}")]
     InsufficientDelegationBudget { requested: Koin, available: Koin },
+    #[error("no mandate found for agent {0}")]
+    NoMandateForAgent(uuid::Uuid),
 }
 
 #[cfg(test)]

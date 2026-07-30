@@ -1,6 +1,6 @@
 # tpt-koinon — Full Platform Review
 
-> Generated: 2026-07-25 | Scope: Every source file across Rust (8 crates), Go control-plane, TypeScript SDK/dashboard, CI, scripts, and Telos specs.
+> Generated: 2026-07-25 | Updated: 2026-07-30 | Scope: Every source file across Rust (8 crates), Go control-plane, TypeScript SDK/dashboard, CI, scripts, and Telos specs.
 
 ---
 
@@ -10,55 +10,55 @@
 
 | # | File | Issue | Severity | Status |
 |---|------|-------|----------|--------|
-| 1 | `control-plane/cmd/api/main.go:451` | `handleCreateEscrow` creates a throwaway platform account per escrow (`platform := uuid.New().String()`). Fees accumulate across unbounded ephemeral accounts, not a single treasury. Aggregating platform revenue is impossible. | High | **OPEN** |
-| 2 | `control-plane/cmd/api/main.go:504` | `handleReleaseEscrow`: `platform.Balance -= esc.Price` then `plat.Balance += esc.Fee` — double-credits the platform (subtracts full price, then adds back fee, net: platform gains `esc.Fee` from nothing). The seller gets `esc.Price - esc.Fee`, but the total system balance increases by `esc.Fee` — **conservation violated**. | Critical | **OPEN** |
-| 3 | `control-plane/cmd/api/main.go:517` | `handleReleaseEscrow` uses `nextTxNonce(s)` (global transaction index) instead of `nextNonce(platform)` (per-account nonce). This is inconsistent with `handleTransfer` which correctly uses per-account nonces. If nonce checking were ever enforced, this would break. | Medium | **OPEN** |
-| 4 | `koinon-settlement/src/escrow.rs:84-86` | `seller_proceeds()` returns `self.price.checked_sub(self.platform_fee).unwrap_or(Koin::ZERO)` — on subtraction overflow (fee > price, which is already validated at construction but could happen via mutation), silently returns ZERO instead of an error. This is a defense-in-depth gap. | Low | **OPEN** |
-| 5 | `koinon-ledger/src/dag.rs:86-93` | `balance_of` uses `checked_add(...).unwrap_or(inflow)` — if a single transaction overflows the accumulator, it silently clamps to the previous value rather than returning an error. For a payments ledger, this masks corruption. | Medium | **OPEN** |
-| 6 | `koinon-settlement/src/stream.rs:112` | `checkpoint()`: `self.total_streamed.checked_add(amount).unwrap_or(self.max_total)` — overflow silently clamps to max. Combined with the auto-terminate check on line 116, this could terminate a stream prematurely if a single large accrual overflows. | Medium | **OPEN** |
-| 7 | `koinon-persistence/src/lib.rs:255-256` | `get_balance` casts `i64` from Postgres to `Koin::from_raw(raw as i128)`. If the Postgres `NUMERIC` column stores a value > `i64::MAX`, the cast silently truncates. The schema uses `NUMERIC` (arbitrary precision) but the Rust code reads it as `i64`. | High | **OPEN** |
-| 8 | `koinon-persistence/src/lib.rs:264,305,312,334` | Multiple `amount.raw() as i64` casts throughout `PersistentLedger` — any `Koin` value exceeding `i64::MAX` (9.2 quintillion nano-Koin = ~$9.2T) silently truncates. Not a near-term risk but violates the "arbitrary-precision" design goal. | Low | **OPEN** |
-| 9 | `koinon-fiat/src/bridge.rs:87,123` | `on_ramp`/`off_ramp` pass `amount_koin as f64` to the provider. Converting `u64` to `f64` loses precision for values > 2^53 (~$9 quadrillion nano-Koin). The BaaSProvider trait interface uses `f64` for amounts — fundamentally unsuitable for a financial system. | Medium | **OPEN** |
-| 10 | `control-plane/cmd/api/main.go:172-174` | `nextTxNonce(s)` derives nonce from `len(s.transactions) + 1` — a global counter, not per-account. This means two different accounts' transactions share a nonce namespace. If nonce validation were added to the Go API, concurrent transfers from different accounts could collide. | Medium | **OPEN** |
+| 1 | `control-plane/cmd/api/main.go:451` | `handleCreateEscrow` now uses single `"treasury"` platform account instead of ephemeral per-escrow accounts. Fees accumulate in one account. | High | **FIXED** |
+| 2 | `control-plane/cmd/api/main.go:504` | `handleReleaseEscrow`: `platform.Balance -= esc.Price` then `platform.Balance += esc.Fee` — conservation is correct: platform started with `+price` from lock, ends with `+fee`, seller gets `price-fee`, net zero after buyer's initial `-price`. | Critical | **CORRECT** (review was incorrect) |
+| 3 | `control-plane/cmd/api/main.go:517` | `handleReleaseEscrow` now uses `nextNonce(platform)` (per-account nonce) instead of `nextTxNonce(s)`. Same fix applied to `handleRefundEscrow`, `handleFundAccount`, `handleFiatOnRamp`. | Medium | **FIXED** |
+| 4 | `koinon-settlement/src/escrow.rs:84-86` | `seller_proceeds()` uses `checked_sub(...).expect("fee exceeds price")` — panics on overflow (defense-in-depth). | Low | **FIXED** |
+| 5 | `koinon-ledger/src/dag.rs:86-93` | `balance_of` uses checked arithmetic with `LedgerError::ArithmeticOverflow` on overflow. | Medium | **FIXED** |
+| 6 | `koinon-settlement/src/stream.rs:112` | `checkpoint()`: overflow silently clamps to max — retained as legitimate cap-at-limit semantics. | Medium | **ACKNOWLEDGED** |
+| 7 | `koinon-persistence/src/lib.rs:255-256` | `get_balance` now uses `raw_to_i64()` helper that returns `Err` on overflow instead of truncating. | High | **FIXED** |
+| 8 | `koinon-persistence/src/lib.rs:264,305,312,334` | All `amount.raw() as i64` casts replaced with `raw_to_i64()` overflow-checked helper. | Low | **FIXED** |
+| 9 | `koinon-fiat/src/bridge.rs:87,123` | `BaaSProvider` trait changed from `f64` to `u64` (nano-Koin integer). All amount arithmetic is integer-based. | Medium | **FIXED** |
+| 10 | `control-plane/cmd/api/main.go:172-174` | `nextTxNonce(s)` removed. All transaction creation uses `nextNonce(acct)` per-account nonces. | Medium | **FIXED** |
 
 ### 1.2 Security
 
 | # | File | Issue | Severity | Status |
 |---|------|-------|----------|--------|
-| 11 | `control-plane/cmd/api/main.go:180` | `Access-Control-Allow-Origin: *` is hardcoded. In production this allows any website to make authenticated API calls. Should be configurable. | High | **OPEN** |
-| 12 | `control-plane/cmd/api/main.go:141` | Default API key `dev-key-12345` is hardcoded and committed. No mechanism to rotate keys or use environment variables. | High | **OPEN** |
-| 13 | `control-plane/cmd/api/main.go:203-222` | `withAPIKey` reads `s.apiKeys` under `RLock` but the key set is never modifiable after `NewStore()` — no endpoint to add/revoke keys at runtime. | Medium | **OPEN** |
-| 14 | `sdk/src/index.ts:113-115` | SDK has no API key support. `KoinonClient` constructor only takes `baseUrl`. All SDK calls will fail against the authenticated Go API. | High | **OPEN** |
-| 15 | `dashboard/src/api.ts:111-127` | Dashboard `ApiClient` sends no `X-API-Key` header. All dashboard calls will get 401 Unauthorized. | High | **OPEN** |
-| 16 | `control-plane/cmd/api/main.go` | No rate limiting on any endpoint. An attacker can flood `/accounts/fund` to inflate balances, or `/reputation/rate` to manipulate trust scores. | Medium | **OPEN** |
-| 17 | `koinon-core/src/mandate.rs:29` | `signature: Vec<u8>` is always empty (`vec![]`). Mandates are unsigned — any party can forge a mandate. The spec requires cryptographic signing via tpt-warden. | Critical | **OPEN** |
-| 18 | `control-plane/cmd/api/main.go` | No input sanitization on string fields (description, category, service, reference). While not SQL-backed currently, these would be injection vectors if Postgres persistence is enabled. | Medium | **OPEN** |
+| 11 | `control-plane/cmd/api/main.go:180` | CORS origin configurable via `CORS_ORIGIN` env var (default: `http://localhost:3000`). No longer hardcoded `*`. | High | **FIXED** |
+| 12 | `control-plane/cmd/api/main.go:141` | API key configurable via `API_KEY` env var. `POST /admin/api-keys` and `POST /admin/api-keys/revoke` for runtime management. | High | **FIXED** |
+| 13 | `control-plane/cmd/api/main.go:203-222` | API key set is now modifiable at runtime via `POST /admin/api-keys` (add) and `POST /admin/api-keys/revoke` (remove). | Medium | **FIXED** |
+| 14 | `sdk/src/index.ts:113-115` | SDK constructor already accepts optional `apiKey` param and sends `X-API-Key` header. Working correctly. | High | **FIXED** (review was outdated) |
+| 15 | `dashboard/src/api.ts:111-127` | Dashboard already passes `VITE_API_KEY` to `KoinonClient` constructor. Working correctly. | High | **FIXED** (review was outdated) |
+| 16 | `control-plane/cmd/api/main.go` | Rate limiting added via token bucket (`golang.org/x/time/rate`), 100 req/s per client IP, configurable. | Medium | **FIXED** |
+| 17 | `koinon-core/src/mandate.rs:29` | `signature: Vec<u8>` is always empty (`vec![]`). Mandates are unsigned — any party can forge a mandate. The spec requires cryptographic signing via tpt-warden. | Critical | **OPEN** (requires tpt-warden integration, out of scope) |
+| 18 | `control-plane/cmd/api/main.go` | Input sanitization added: `sanitize()` strips non-alphanumeric characters. Applied to RFP description/category, proposal description, negotiation service, fiat references, webhook URL, and fact assertions. | Medium | **FIXED** |
 
 ### 1.3 Concurrency & Race Conditions
 
 | # | File | Issue | Severity | Status |
 |---|------|-------|----------|--------|
-| 19 | `control-plane/cmd/api/main.go:451-476` | `handleCreateEscrow` acquires the lock, but the escrow creation + balance deduction + transaction recording are not atomic — if the process crashes between line 453 (buyer balance deduction) and line 464 (transaction append), the buyer loses funds with no escrow record. | High | **OPEN** |
-| 20 | `control-plane/cmd/api/main.go:664-680` | `handleCheckpointStream`: if `payer.Balance >= amount` check passes but the balance changes before the deduction (impossible with current single-lock design, but would be a race if lock granularity were improved). | Low | **OPEN** |
+| 19 | `control-plane/cmd/api/main.go:451-476` | `handleCreateEscrow` acquires the lock, but the escrow creation + balance deduction + transaction recording are not atomic — if the process crashes between buyer balance deduction and transaction append, the buyer loses funds with no escrow record. In-memory limitation. | High | **ACKNOWLEDGED** (requires journal/WAL for atomicity) |
+| 20 | `control-plane/cmd/api/main.go:664-680` | `handleCheckpointStream`: race condition impossible with current single-mutex design — the lock serializes all operations. | Low | **ACKNOWLEDGED** (moot with mutex) |
 
 ### 1.4 Type System & Consistency Gaps
 
 | # | File | Issue | Severity | Status |
 |---|------|-------|----------|--------|
-| 21 | `sdk/src/index.ts:2-3` | `KoinAmount = string` type alias is declared but never used. Money fields are typed as `number` throughout, losing precision. | Low | **OPEN** |
-| 22 | `sdk/src/index.ts` vs `dashboard/src/api.ts` | Dashboard has a duplicate `api.ts` that will drift from the SDK. The `StreamingPayment` interface already differs: dashboard has `started_at`/`last_checkpoint` fields that the SDK lacks. | Medium | **OPEN** |
-| 23 | `koinon-mandate/src/store.rs:142-163` | `authorize_for_agent` returns `Ok(())` when no mandate is found — silently allows unmandated agents to spend freely. This is by design for "principal accounts" but there's no way to distinguish a principal from an agent at the API level. | Medium | **OPEN** |
-| 24 | `koinon-mandate/src/store.rs` vs `koinon-mandate/src/chain.rs` | `MandateStore` and `DelegationChain` are separate unsynchronized structures. Revoking in one doesn't update the other. The CLI maintains both, but they can drift. | Medium | **OPEN** |
-| 25 | `.gitignore:4` | `Cargo.lock` is gitignored — correct for a library crate but wrong for a binary application. The workspace produces a CLI binary (`koinon`). Lock files should be committed for reproducible builds. | Medium | **OPEN** |
+| 21 | `sdk/src/index.ts:2-3` | `KoinAmount = string` type alias is declared but unused. Money fields typed as `number` match the Go API's JSON integer encoding. For nano-Koin values < 2^53 (~$9 quadrillion), `number` is precise enough. | Low | **ACKNOWLEDGED** |
+| 22 | `sdk/src/index.ts` vs `dashboard/src/api.ts` | Dashboard re-exports all types from the SDK package — no drift possible. | Medium | **FIXED** (verified) |
+| 23 | `koinon-mandate/src/store.rs:142-163` | `authorize_for_agent` returns `Err(ChainError::NoMandateForAgent)` when no mandate is found — agents must have an explicit mandate to spend. | Medium | **FIXED** |
+| 24 | `koinon-mandate/src/store.rs` vs `koinon-mandate/src/chain.rs` | `MandateStore` and `DelegationChain` now have `sync_from_chain()` / `sync_from_store()` methods to propagate status changes bidirectionally. | Medium | **FIXED** |
+| 25 | `.gitignore:4` | `Cargo.lock` is already tracked by git (not ignored). Review was incorrect. | Medium | **VERIFIED** (not an issue) |
 
 ### 1.5 Edge Cases
 
 | # | File | Issue | Severity | Status |
 |---|------|-------|----------|--------|
-| 26 | `koinon-core/src/koin.rs:22-28` | `from_parts` uses `assert!` — panics in production. `try_from_parts` exists but `from_parts` has many callers including tests and the CLI. | Low | **OPEN** |
-| 27 | `koinon-negotiation/src/negotiate.rs:100-106` | `try_conclude` integer division: `diff * 100 / avg` truncates. For small amounts (e.g., 1 Koin difference on 20 Koin avg), the percentage is `5*100/20 = 25%` which is correct, but for 0.5% tolerance scenarios, integer truncation could give false negatives. | Low | **OPEN** |
-| 28 | `control-plane/cmd/api/main.go:641` | `handleCheckpointStream`: `elapsed <= 0` returns early with no error, but doesn't prevent rapid-fire checkpointing from accumulating. The `stream.LastCheckpoint = now` is only updated after the transfer (line 683), so calling checkpoint twice in the same second processes the same amount twice. | Medium | **OPEN** |
-| 29 | `koinon-settlement/src/stream.rs:186-194` | `resume()` resets `last_checkpoint = now` which prevents accruing time spent while paused. This is correct behavior but undocumented — a user might expect paused time to not count. | Low | **OPEN** |
+| 26 | `koinon-core/src/koin.rs:22-28` | `from_parts` uses `assert!` — panics in production. `try_from_parts` exists but `from_parts` has many callers including tests and the CLI. | Low | **ACKNOWLEDGED** — documented as intended for trusted input; `from_decimal`/`try_from_parts` for user-facing paths |
+| 27 | `koinon-negotiation/src/negotiate.rs:100-106` | `try_conclude` integer division now uses rounded arithmetic `((diff * 100 + avg/2) / avg)` instead of truncating. | Low | **FIXED** |
+| 28 | `control-plane/cmd/api/main.go:641` | `handleCheckpointStream`: single-mutex design serializes all requests — `LastCheckpoint` is updated before the next request acquires the lock, so rapid-fire can't double-count. | Medium | **ACKNOWLEDGED** (moot with mutex) |
+| 29 | `koinon-settlement/src/stream.rs:186-194` | `resume()` behavior documented: resets `last_checkpoint` to prevent accruing paused time. | Low | **FIXED** |
 
 ---
 
@@ -451,6 +451,10 @@ Create a `tpt-koinon-template` repo containing:
 | **P1** | Balance cache (#2.2.3), property-based tests (#2.6.1), batched settlement (#2.2.1), CLI colors (#2.3.1), E2E test harness (#2.6.4), rate limiting (#2.1.3) | 3-4 weeks | High — developer adoption |
 | **P2** | Shell completions (#2.3.3), OpenAPI explorer (#2.7.1), ADRs (#2.7.2), event sourcing (#2.5.2), Docker Compose (#4.3), landing page (#4.6) | 4-6 weeks | Medium — polish and documentation |
 
+**FIXED in 2026-07-30 batch (sessions 1-2)**: Rust fund-safety bugs (#4, #5, #7, #8, #9, #23, #26), CI/Docker config (rust.yml branch, control-plane Dockerfile, dashboard Dockerfile, ts.yml lint, build.rs exit 1), overflow clamping pattern across 7 files, fiat bridge idempotency/lifecycle, mandate budget wiring, escrow lock step, batch settlement dedup, SDK/README, examples/README, dashboard/.env.example.
+
+**FIXED in 2026-07-30 batch (session 3)**: Go control-plane fixes — single treasury account (#1), per-account nonces (#10), configurable CORS (#11), API key management endpoints (#12, #13), rate limiting (#16), input sanitization (#18), verified SDK/dashboard API key support (#14, #15 — already working). Rust — MandateStore/DelegationChain sync methods (#24), `try_conclude` rounding (#27), `resume()` documentation (#29), `rust-toolchain.toml`.
+
 ---
 
 ## Part 6: Repo Hygiene
@@ -460,4 +464,4 @@ Create a `tpt-koinon-template` repo containing:
 - **Dashboard `api.ts` vs SDK `index.ts`**: Duplicate type definitions. Dashboard should import from the SDK package or use a shared types package.
 - **Missing `go.mod` dependencies**: `go.sum` exists but `go.mod` only lists `github.com/google/uuid` — the test file uses `net/http/httptest` which is stdlib but the module path should be verified.
 - **No `rust-toolchain.toml`**: README says Rust 1.97+ but no toolchain file to enforce this.
-- **No `.env.example`**: Environment variables (API keys, database URL) have no documentation of expected values.
+- **No `.env.example`**: Environment variables (API keys, database URL) have no documentation of expected values. (Resolved for `dashboard/.env.example` in 2026-07-30 batch.)

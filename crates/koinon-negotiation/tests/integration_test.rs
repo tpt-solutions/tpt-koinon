@@ -110,6 +110,7 @@ fn autonomous_agent_lifecycle() {
         agent_alpha,
         Koin::from_parts(4_000, 0),
         "GPT-4 fine-tuning with RAG pipeline".into(),
+        Some(rfp.max_budget),
     )
     .unwrap();
     let proposal_beta = koinon_negotiation::Proposal::new(
@@ -117,6 +118,7 @@ fn autonomous_agent_lifecycle() {
         agent_beta,
         Koin::from_parts(3_500, 0),
         "Llama-3 70B inference, self-hosted".into(),
+        Some(rfp.max_budget),
     )
     .unwrap();
 

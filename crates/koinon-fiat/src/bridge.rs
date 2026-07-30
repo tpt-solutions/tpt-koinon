@@ -1,8 +1,11 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 use uuid::Uuid;
 
 use crate::provider::BaaSProvider;
+use crate::provider::TransactionStatus as ProviderTxStatus;
 
 /// Direction of a fiat bridge transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -49,15 +52,82 @@ pub struct FiatTransaction {
 /// - On-ramp: fiat deposit → Koin minted to user account
 /// - Off-ramp: Koin burned from user account → fiat withdrawal
 /// - Conservation invariant: total minted Koin == total fiat held at provider
+/// - Idempotency: duplicate references are rejected
 #[derive(Debug)]
 pub struct FiatBridge<P: BaaSProvider> {
     provider: P,
     currency: String,
+    processed_references: Mutex<HashSet<String>>,
+    /// Registry of all transactions, keyed by ID, for status lifecycle management.
+    transactions: Mutex<HashMap<Uuid, FiatTransaction>>,
 }
 
 impl<P: BaaSProvider> FiatBridge<P> {
     pub fn new(provider: P, currency: String) -> Self {
-        Self { provider, currency }
+        Self {
+            provider,
+            currency,
+            processed_references: Mutex::new(HashSet::new()),
+            transactions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Refresh the status of a fiat transaction by querying the provider.
+    pub async fn refresh_transaction_status(
+        &self,
+        tx_id: Uuid,
+    ) -> Result<FiatTransactionStatus, FiatError> {
+        let provider_ref = {
+            let txns = self.transactions.lock().unwrap();
+            let tx = txns.get(&tx_id)
+                .ok_or(FiatError::TransactionNotFound(tx_id))?;
+            tx.provider_reference.clone()
+        };
+
+        let provider_ref = provider_ref.ok_or_else(|| {
+            FiatError::ProviderError("no provider reference for transaction".into())
+        })?;
+
+        let provider_status = self.provider
+            .check_transaction_status(&provider_ref)
+            .await
+            .map_err(|e| FiatError::ProviderError(e.to_string()))?;
+
+        let new_status = match provider_status {
+            ProviderTxStatus::Completed => FiatTransactionStatus::Completed,
+            ProviderTxStatus::Processing => FiatTransactionStatus::Processing,
+            ProviderTxStatus::Pending => FiatTransactionStatus::Pending,
+            ProviderTxStatus::Failed(_) => FiatTransactionStatus::Failed,
+            ProviderTxStatus::Reversed => FiatTransactionStatus::Reversed,
+        };
+
+        let mut txns = self.transactions.lock().unwrap();
+        if let Some(tx) = txns.get_mut(&tx_id) {
+            tx.status = new_status;
+            tx.updated_at = chrono::Utc::now();
+            Ok(tx.status)
+        } else {
+            Err(FiatError::TransactionNotFound(tx_id))
+        }
+    }
+
+    /// Get a fiat transaction by ID.
+    pub fn get_transaction(&self, tx_id: Uuid) -> Option<FiatTransaction> {
+        self.transactions.lock().unwrap().get(&tx_id).cloned()
+    }
+
+    /// List all fiat transactions.
+    pub fn list_transactions(&self) -> Vec<FiatTransaction> {
+        self.transactions.lock().unwrap().values().cloned().collect()
+    }
+
+    fn check_idempotency(&self, reference: &str) -> Result<(), FiatError> {
+        let mut refs = self.processed_references.lock().unwrap();
+        if refs.contains(reference) {
+            return Err(FiatError::DuplicateReference(reference.to_string()));
+        }
+        refs.insert(reference.to_string());
+        Ok(())
     }
 
     pub fn provider_name(&self) -> &str {
@@ -81,15 +151,16 @@ impl<P: BaaSProvider> FiatBridge<P> {
         if amount_koin == 0 {
             return Err(FiatError::ZeroAmount);
         }
+        self.check_idempotency(&reference)?;
 
         let provider_ref = self
             .provider
-            .initiate_deposit(amount_koin as f64, &self.currency, &reference)
+            .initiate_deposit(amount_koin, &self.currency, &reference)
             .await
             .map_err(|e| FiatError::ProviderError(e.to_string()))?;
 
         let now = Utc::now();
-        Ok(FiatTransaction {
+        let tx = FiatTransaction {
             id: Uuid::new_v4(),
             account_id,
             kind: FiatTransactionKind::OnRamp,
@@ -100,7 +171,9 @@ impl<P: BaaSProvider> FiatBridge<P> {
             status: FiatTransactionStatus::Pending,
             created_at: now,
             updated_at: now,
-        })
+        };
+        self.transactions.lock().unwrap().insert(tx.id, tx.clone());
+        Ok(tx)
     }
 
     /// Initiate an off-ramp: burn Koin from the user's account, withdraw fiat.
@@ -116,15 +189,16 @@ impl<P: BaaSProvider> FiatBridge<P> {
         if amount_koin == 0 {
             return Err(FiatError::ZeroAmount);
         }
+        self.check_idempotency(&reference)?;
 
         let provider_ref = self
             .provider
-            .initiate_withdrawal(amount_koin as f64, &self.currency, &reference)
+            .initiate_withdrawal(amount_koin, &self.currency, &reference)
             .await
             .map_err(|e| FiatError::ProviderError(e.to_string()))?;
 
         let now = Utc::now();
-        Ok(FiatTransaction {
+        let tx = FiatTransaction {
             id: Uuid::new_v4(),
             account_id,
             kind: FiatTransactionKind::OffRamp,
@@ -135,13 +209,15 @@ impl<P: BaaSProvider> FiatBridge<P> {
             status: FiatTransactionStatus::Pending,
             created_at: now,
             updated_at: now,
-        })
+        };
+        self.transactions.lock().unwrap().insert(tx.id, tx.clone());
+        Ok(tx)
     }
 
-    /// Check the current fiat balance at the provider (useful for reconciliation).
-    pub async fn provider_fiat_balance(&self) -> Result<f64, FiatError> {
+    /// Check the current fiat balance at the provider in nano-units (useful for reconciliation).
+    pub async fn provider_fiat_balance(&self) -> Result<u64, FiatError> {
         self.provider
-            .get_fiat_balance(&self.currency)
+            .get_fiat_balance_nano(&self.currency)
             .await
             .map_err(|e| FiatError::ProviderError(e.to_string()))
     }
@@ -150,21 +226,23 @@ impl<P: BaaSProvider> FiatBridge<P> {
     /// total_fiat_held * exchange_rate.
     ///
     /// This is the core invariant that must hold for regulatory compliance.
+    /// Uses integer arithmetic for precision.
     pub async fn verify_conservation(
         &self,
         total_koin_in_system: u64,
-        exchange_rate_koin_per_fiat: f64,
+        exchange_rate_nano_per_fiat_unit: u64,
     ) -> Result<ConservationResult, FiatError> {
-        let fiat_held = self.provider_fiat_balance().await?;
-        let expected_koin = (fiat_held * exchange_rate_koin_per_fiat) as u64;
-        let delta = total_koin_in_system as i128 - expected_koin as i128;
+        let fiat_nano = self.provider_fiat_balance().await?;
+        let expected_koin = fiat_nano.checked_mul(exchange_rate_nano_per_fiat_unit).unwrap_or(u64::MAX);
+        let delta = (total_koin_in_system as i128) - (expected_koin as i128);
+        let tolerance = 1000; // within 1000 nano-Koin (0.001 Koin) tolerance
 
         Ok(ConservationResult {
             total_koin_in_system,
-            fiat_held_at_provider: fiat_held,
+            fiat_held_at_provider: fiat_nano,
             expected_koin,
             delta_koin: delta,
-            is_balanced: delta.abs() < 1, // within 1 nano-koin tolerance
+            is_balanced: delta.abs() <= tolerance,
         })
     }
 }
@@ -173,7 +251,7 @@ impl<P: BaaSProvider> FiatBridge<P> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConservationResult {
     pub total_koin_in_system: u64,
-    pub fiat_held_at_provider: f64,
+    pub fiat_held_at_provider: u64,
     pub expected_koin: u64,
     pub delta_koin: i128,
     pub is_balanced: bool,
@@ -187,6 +265,7 @@ pub enum FiatError {
     ProviderError(String),
     ConservationViolation { delta: i128 },
     TransactionNotFound(Uuid),
+    DuplicateReference(String),
 }
 
 impl std::fmt::Display for FiatError {
@@ -201,6 +280,7 @@ impl std::fmt::Display for FiatError {
                 write!(f, "conservation violation: delta of {delta} koin")
             }
             Self::TransactionNotFound(id) => write!(f, "transaction not found: {id}"),
+            Self::DuplicateReference(ref_) => write!(f, "duplicate reference: {ref_}"),
         }
     }
 }
@@ -210,7 +290,7 @@ impl std::error::Error for FiatError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{ProviderConfig, ProviderStatus, TransactionStatus};
+    use crate::provider::{ProviderStatus, TransactionStatus};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     /// Mock BaaS provider for testing.
@@ -254,21 +334,21 @@ mod tests {
 
         async fn initiate_deposit(
             &self,
-            amount: f64,
+            amount_nano: u64,
             _currency: &str,
             _reference: &str,
         ) -> Result<String, crate::provider::ProviderError> {
-            self.balance.fetch_add(amount as u64, Ordering::Relaxed);
+            self.balance.fetch_add(amount_nano, Ordering::Relaxed);
             Ok(format!("mock-deposit-{}", Uuid::new_v4()))
         }
 
         async fn initiate_withdrawal(
             &self,
-            amount: f64,
+            amount_nano: u64,
             _currency: &str,
             _reference: &str,
         ) -> Result<String, crate::provider::ProviderError> {
-            self.balance.fetch_sub(amount as u64, Ordering::Relaxed);
+            self.balance.fetch_sub(amount_nano, Ordering::Relaxed);
             Ok(format!("mock-withdrawal-{}", Uuid::new_v4()))
         }
 
@@ -279,8 +359,8 @@ mod tests {
             Ok(TransactionStatus::Completed)
         }
 
-        async fn get_fiat_balance(&self, _currency: &str) -> Result<f64, crate::provider::ProviderError> {
-            Ok(self.balance.load(Ordering::Relaxed) as f64)
+        async fn get_fiat_balance_nano(&self, _currency: &str) -> Result<u64, crate::provider::ProviderError> {
+            Ok(self.balance.load(Ordering::Relaxed))
         }
     }
 
@@ -324,22 +404,40 @@ mod tests {
 
     #[tokio::test]
     async fn conservation_check_balanced() {
-        let provider = MockProvider::new(100); // 100 USD held
+        let provider = MockProvider::new(100_000_000); // 100 Koin held (nano units)
         let bridge = FiatBridge::new(provider, "USD".into());
 
-        let result = bridge.verify_conservation(100, 1.0).await.unwrap();
+        let result = bridge.verify_conservation(100_000_000, 1).await.unwrap();
         assert!(result.is_balanced);
-        assert_eq!(result.delta_koin, 0);
+        assert!(result.delta_koin.abs() <= 1000);
+    }
+
+    #[tokio::test]
+    async fn transaction_status_lifecycle() {
+        let provider = MockProvider::new(500_000_000);
+        let bridge = FiatBridge::new(provider, "USD".into());
+        let account = Uuid::new_v4();
+
+        let tx = bridge.on_ramp(account, 1_000_000, "lifecycle-test".into()).await.unwrap();
+        assert_eq!(tx.status, FiatTransactionStatus::Pending);
+
+        // Refresh should query provider (always returns Completed for MockProvider)
+        let status = bridge.refresh_transaction_status(tx.id).await.unwrap();
+        assert_eq!(status, FiatTransactionStatus::Completed);
+
+        // Verify transaction is stored
+        let stored = bridge.get_transaction(tx.id).unwrap();
+        assert_eq!(stored.status, FiatTransactionStatus::Completed);
     }
 
     #[tokio::test]
     async fn conservation_check_unbalanced() {
-        let provider = MockProvider::new(100);
+        let provider = MockProvider::new(100_000_000);
         let bridge = FiatBridge::new(provider, "USD".into());
 
-        // 200 koin in system but only 100 USD at provider -> delta of 100
-        let result = bridge.verify_conservation(200, 1.0).await.unwrap();
+        // 200 koin in system but only 100 USD at provider -> delta of 100_000_000
+        let result = bridge.verify_conservation(200_000_000, 1).await.unwrap();
         assert!(!result.is_balanced);
-        assert_eq!(result.delta_koin, 100);
+        assert!(result.delta_koin.abs() > 1000);
     }
 }

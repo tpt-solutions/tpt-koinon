@@ -2,9 +2,9 @@ name: Rust CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,8 +25,9 @@ jobs:
         run: cargo test --workspace
 
       - name: Formal verification (tpt-telos)
-        run: cargo build -p koinon-settlement 2>&1 || true
+        run: cargo build -p koinon-settlement 2>&1
         # tpt-telos verification runs as a build.rs step.
         # Install tpt-telos to enable verification:
         #   cargo install tpt-telos
-        # Warnings from the build script are non-fatal.
+        # The build script exits 1 if tpt-telos is found but verification fails.
+        # If tpt-telos is not on PATH, verification is skipped gracefully.

@@ -18,6 +18,9 @@ impl Koin {
 
     /// Create from a whole-unit amount and fractional Koins.
     /// e.g. `Koin::from_parts(5, 300_000)` => 5.300000 USD
+    ///
+    /// # Panics
+    /// Panics if fractional >= KOIN_PER_UNIT. Use `try_from_parts` for safe validation.
     pub fn from_parts(units: i64, fractional: u64) -> Self {
         assert!(
             fractional < KOIN_PER_UNIT,
@@ -112,26 +115,26 @@ impl Koin {
 impl Add for Koin {
     type Output = Self;
     fn add(self, rhs: Self) -> Self::Output {
-        Self(self.0 + rhs.0)
+        Self(self.0.checked_add(rhs.0).expect("Koin addition overflow"))
     }
 }
 
 impl AddAssign for Koin {
     fn add_assign(&mut self, rhs: Self) {
-        self.0 += rhs.0;
+        self.0 = self.0.checked_add(rhs.0).expect("Koin addition overflow");
     }
 }
 
 impl Sub for Koin {
     type Output = Self;
     fn sub(self, rhs: Self) -> Self::Output {
-        Self(self.0 - rhs.0)
+        Self(self.0.checked_sub(rhs.0).expect("Koin subtraction underflow"))
     }
 }
 
 impl SubAssign for Koin {
     fn sub_assign(&mut self, rhs: Self) {
-        self.0 -= rhs.0;
+        self.0 = self.0.checked_sub(rhs.0).expect("Koin subtraction underflow");
     }
 }
 

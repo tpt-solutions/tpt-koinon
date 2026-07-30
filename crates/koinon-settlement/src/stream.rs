@@ -90,7 +90,7 @@ impl StreamingPayment {
         let remaining = self
             .max_total
             .checked_sub(self.total_streamed)
-            .unwrap_or(Koin::ZERO);
+            .unwrap_or(Koin::ZERO); // ZERO is correct when total_streamed >= max_total
         if stream_amount > remaining {
             remaining
         } else {
@@ -182,7 +182,8 @@ impl StreamingPayment {
         Ok(())
     }
 
-    /// Resume a paused stream.
+    /// Resume a paused stream. Resets `last_checkpoint` to `now` so that paused
+    /// time does not accrue — the payee receives the rate only for active duration.
     pub fn resume(&mut self, now: DateTime<Utc>) -> Result<(), crate::invariant::SettlementError> {
         if self.state != StreamState::Paused {
             return Err(crate::invariant::SettlementError::InvalidStream(

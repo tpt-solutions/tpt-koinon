@@ -88,7 +88,8 @@ impl MemoryPersistence {
     }
 
     pub fn fund_account(&mut self, account_id: Uuid, amount: Koin) {
-        *self.accounts.entry(account_id).or_insert(Koin::ZERO) += amount;
+        let entry = self.accounts.entry(account_id).or_insert(Koin::ZERO);
+        *entry = entry.checked_add(amount).expect("Koin overflow in fund_account");
     }
 
     pub fn debit_account(&mut self, account_id: Uuid, amount: Koin) -> Result<(), PersistenceError> {
@@ -100,12 +101,14 @@ impl MemoryPersistence {
                 needed: amount,
             });
         }
-        *self.accounts.entry(account_id).or_insert(Koin::ZERO) -= amount;
+        let entry = self.accounts.entry(account_id).or_insert(Koin::ZERO);
+        *entry = entry.checked_sub(amount).expect("Koin underflow in debit_account");
         Ok(())
     }
 
     pub fn credit_account(&mut self, account_id: Uuid, amount: Koin) {
-        *self.accounts.entry(account_id).or_insert(Koin::ZERO) += amount;
+        let entry = self.accounts.entry(account_id).or_insert(Koin::ZERO);
+        *entry = entry.checked_add(amount).expect("Koin overflow in credit_account");
     }
 
     pub fn get_nonce(&self, id: &Uuid) -> u64 {
@@ -247,6 +250,14 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
             Ok(())
         }
 
+        /// Helper to convert i128 to i64 with overflow check.
+        fn raw_to_i64(v: i128) -> Result<i64, PersistenceError> {
+            i64::try_from(v).map_err(|_| {
+                let msg = format!("Koin value {} exceeds i64 range, use NUMERIC instead", v);
+                PersistenceError::PoolConfig(msg)
+            })
+        }
+
         pub async fn get_balance(&self, id: Uuid) -> Result<Koin, PersistenceError> {
             let client = self.pool.get().await?;
             let row = client
@@ -258,10 +269,11 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
 
         pub async fn fund_account(&self, account_id: Uuid, amount: Koin) -> Result<(), PersistenceError> {
             let client = self.pool.get().await?;
+            let raw_i64 = Self::raw_to_i64(amount.raw())?;
             client
                 .execute(
                     "INSERT INTO koinon_accounts (id, balance) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET balance = koinon_accounts.balance + $2",
-                    &[&account_id, &(amount.raw() as i64)],
+                    &[&account_id, &raw_i64],
                 )
                 .await?;
             Ok(())
@@ -300,16 +312,18 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                     });
                 }
 
+                let amount_raw_i64 = Self::raw_to_i64(tx.amount.raw())?;
                 txn.execute(
                     "UPDATE koinon_accounts SET balance = balance - $1, nonce = nonce + 1 WHERE id = $2",
-                    &[&(tx.amount.raw() as i64), &tx.from_account],
+                    &[&amount_raw_i64, &tx.from_account],
                 )
                 .await?;
             }
 
+            let amount_raw_i64 = Self::raw_to_i64(tx.amount.raw())?;
             txn.execute(
                 "UPDATE koinon_accounts SET balance = balance + $1 WHERE id = $2",
-                &[&(tx.amount.raw() as i64), &tx.to_account],
+                &[&amount_raw_i64, &tx.to_account],
             )
             .await?;
 
@@ -323,6 +337,7 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                 TransactionKind::Stream => "Stream",
             };
             let parent_ids_array: Vec<Uuid> = tx.parent_ids.clone();
+            let amount_raw_i64 = Self::raw_to_i64(tx.amount.raw())?;
             txn.execute(
                 "INSERT INTO koinon_transactions (id, kind, from_account, to_account, amount_raw, mandate_id, parent_tx_ids, nonce)
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -331,7 +346,7 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                     &kind_str,
                     &tx.from_account,
                     &tx.to_account,
-                    &(tx.amount.raw() as i64),
+                    &amount_raw_i64,
                     &tx.mandate_id,
                     &parent_ids_array,
                     &(tx.nonce as i64),
@@ -350,6 +365,8 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                 koinon_settlement::EscrowState::Released => "Released",
                 koinon_settlement::EscrowState::Refunded => "Refunded",
             };
+            let price_raw_i64 = Self::raw_to_i64(escrow.price.raw())?;
+            let fee_raw_i64 = Self::raw_to_i64(escrow.platform_fee.raw())?;
             client
                 .execute(
                     "INSERT INTO koinon_escrows (id, buyer_id, seller_id, platform_id, price_raw, fee_raw, state)
@@ -360,8 +377,8 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                         &escrow.buyer_id,
                         &escrow.seller_id,
                         &escrow.platform_account_id,
-                        &(escrow.price.raw() as i64),
-                        &(escrow.platform_fee.raw() as i64),
+                        &price_raw_i64,
+                        &fee_raw_i64,
                         &state_str,
                     ],
                 )
@@ -376,6 +393,9 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                 koinon_settlement::StreamState::Paused => "Paused",
                 koinon_settlement::StreamState::Terminated => "Terminated",
             };
+            let rate_i64 = Self::raw_to_i64(stream.rate_per_second.raw())?;
+            let max_i64 = Self::raw_to_i64(stream.max_total.raw())?;
+            let total_i64 = Self::raw_to_i64(stream.total_streamed.raw())?;
             client
                 .execute(
                     "INSERT INTO koinon_streams (id, payer_id, payee_id, rate_per_second_raw, max_total_raw, total_streamed_raw, state)
@@ -385,9 +405,9 @@ CREATE TABLE IF NOT EXISTS koinon_streams (
                         &stream.id,
                         &stream.payer_id,
                         &stream.payee_id,
-                        &(stream.rate_per_second.raw() as i64),
-                        &(stream.max_total.raw() as i64),
-                        &(stream.total_streamed.raw() as i64),
+                        &rate_i64,
+                        &max_i64,
+                        &total_i64,
                         &state_str,
                     ],
                 )

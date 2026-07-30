@@ -2542,7 +2542,6 @@ dependencies = [
  "chrono",
  "koinon-core",
  "koinon-ledger",
- "koinon-mandate",
  "serde",
  "serde_json",
  "thiserror 2.0.19",

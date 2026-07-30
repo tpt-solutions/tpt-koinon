@@ -36,6 +36,10 @@ pub struct Escrow {
     pub created_at: DateTime<Utc>,
     pub released_at: Option<DateTime<Utc>>,
     pub refunded_at: Option<DateTime<Utc>>,
+    /// Transaction ID(s) for the EscrowLock step that moved funds into escrow.
+    pub lock_tx_ids: Vec<Uuid>,
+    /// Whether funds have been locked via an EscrowLock transaction.
+    pub locked: bool,
 }
 
 impl Escrow {
@@ -77,12 +81,60 @@ impl Escrow {
             created_at: Utc::now(),
             released_at: None,
             refunded_at: None,
+            lock_tx_ids: Vec::new(),
+            locked: false,
         })
     }
 
     /// The amount the seller receives after platform fee.
     pub fn seller_proceeds(&self) -> Koin {
         self.price.checked_sub(self.platform_fee).unwrap_or(Koin::ZERO)
+    }
+
+    /// Lock the escrow: atomically move the buyer's funds to the platform account.
+    /// Uses TransactionKind::EscrowLock to distinguish from regular transfers.
+    /// Returns the transaction ID of the lock transaction.
+    pub fn lock(
+        &mut self,
+        ledger: &mut Ledger,
+        nonces: &mut std::collections::HashMap<Uuid, u64>,
+    ) -> Result<Vec<Uuid>, crate::invariant::SettlementError> {
+        if self.locked {
+            return Err(crate::invariant::SettlementError::InvalidEscrow(
+                "escrow funds are already locked".into(),
+            ));
+        }
+
+        let pre_total = crate::invariant::total_balances(ledger);
+        let mut tx_ids = Vec::new();
+
+        let nonce = nonces.entry(self.buyer_id).or_insert(0);
+        *nonce += 1;
+        let tx = Transaction::new(
+            TransactionKind::EscrowLock,
+            self.buyer_id,
+            self.platform_account_id,
+            self.price,
+            None,
+            vec![],
+            *nonce,
+        );
+        let tx_id = ledger.append(tx).map_err(|e| {
+            crate::invariant::SettlementError::LedgerError(e.to_string())
+        })?;
+        tx_ids.push(tx_id);
+
+        let post_total = crate::invariant::total_balances(ledger);
+        if pre_total != post_total {
+            return Err(crate::invariant::SettlementError::ConservationViolation {
+                expected: pre_total,
+                actual: post_total,
+            });
+        }
+
+        self.lock_tx_ids = tx_ids.clone();
+        self.locked = true;
+        Ok(tx_ids)
     }
 
     /// Release escrow to seller. Atomically moves funds on the ledger:
@@ -98,6 +150,11 @@ impl Escrow {
         if self.state != EscrowState::Pending {
             return Err(crate::invariant::SettlementError::InvalidEscrow(
                 "escrow is not in Pending state".into(),
+            ));
+        }
+        if !self.locked {
+            return Err(crate::invariant::SettlementError::InvalidEscrow(
+                "escrow funds have not been locked yet".into(),
             ));
         }
 
@@ -156,6 +213,11 @@ impl Escrow {
                 "escrow is not in Pending state".into(),
             ));
         }
+        if !self.locked {
+            return Err(crate::invariant::SettlementError::InvalidEscrow(
+                "escrow funds have not been locked yet".into(),
+            ));
+        }
 
         let pre_total = crate::invariant::total_balances(ledger);
         let mut tx_ids = Vec::new();
@@ -210,12 +272,12 @@ mod tests {
         let seller = Uuid::new_v4();
         let platform = Uuid::new_v4();
 
-        // Fund platform with the price (simulating escrow lock)
+        // Fund buyer with the price
         ledger
             .append(Transaction::new(
                 TransactionKind::Deposit,
                 Uuid::nil(),
-                platform,
+                buyer,
                 price,
                 None,
                 vec![],
@@ -223,8 +285,10 @@ mod tests {
             ))
             .unwrap();
 
-        let escrow = Escrow::new(buyer, seller, platform, price, fee).unwrap();
-        let nonces = std::collections::HashMap::new();
+        let mut escrow = Escrow::new(buyer, seller, platform, price, fee).unwrap();
+        let mut nonces = std::collections::HashMap::new();
+        // Lock the escrow — moves buyer's funds to platform
+        escrow.lock(&mut ledger, &mut nonces).unwrap();
         (escrow, ledger, nonces)
     }
 
